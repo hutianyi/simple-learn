@@ -5,7 +5,7 @@ public enum WholeBackupError: LocalizedError {
     public var errorDescription: String? { if case .message(let text) = self { return text }; return nil }
 }
 
-public struct WholeBackupEnvelope: Codable {
+public struct WholeBackupEnvelope: Codable, Sendable {
     public var app = "SimpleXue"
     public var formatVersion = 1
     public let exportedAt: Date
@@ -40,11 +40,13 @@ public struct WholeBackupEndpoint {
     public let validate: (Data) throws -> String
     public let restore: (Data) async throws -> Void
     public let rawStorage: WholeBackupRawStorage?
+    public let summary: (() async throws -> String)?
     public init(id: String, title: String, export: @escaping () async throws -> Data,
                 validate: @escaping (Data) throws -> String, restore: @escaping (Data) async throws -> Void,
-                rawStorage: WholeBackupRawStorage? = nil) {
+                rawStorage: WholeBackupRawStorage? = nil, summary: (() async throws -> String)? = nil) {
         self.id = id; self.title = title; self.export = export; self.validate = validate; self.restore = restore
         self.rawStorage = rawStorage
+        self.summary = summary
     }
 }
 
@@ -162,19 +164,34 @@ public final class WholeBackupCoordinator {
             catch { throw WholeBackupError.message("\(endpoint.title)备份校验失败：\(error.localizedDescription)") }
         }
     }
+    public func currentSummary() async -> [String] {
+        var lines: [String] = []
+        for endpoint in endpoints {
+            guard let summary = endpoint.summary else { continue }
+            do { lines.append("\(endpoint.title)：\(try await summary())") }
+            catch { lines.append("\(endpoint.title)：暂时无法读取 · \(error.localizedDescription)") }
+        }
+        return lines
+    }
+
     public func snapshot(appVersion: String) async throws -> WholeBackupEnvelope {
+        try await exportSnapshot(appVersion: appVersion).backup
+    }
+
+    public func exportSnapshot(appVersion: String) async throws -> (backup: WholeBackupEnvelope, summary: [String]) {
         guard try !hasPendingRecovery() else { throw WholeBackupError.message("请先完成上次恢复的回退。") }
         var modules: [String: Data] = [:]
+        var summary: [String] = []
         for endpoint in endpoints {
             do {
                 let data = try await endpoint.export()
-                _ = try endpoint.validate(data)
+                summary.append("\(endpoint.title)：\(try endpoint.validate(data))")
                 modules[endpoint.id] = data
             } catch { throw WholeBackupError.message("\(endpoint.title)导出失败：\(error.localizedDescription)") }
         }
         var backup = WholeBackupEnvelope(appVersion: appVersion, modules: modules)
         backup.freeDayLedger = try freeDayStore?.export()
-        return backup
+        return (backup, summary)
     }
     public func hasPendingRecovery() throws -> Bool {
         try readJournal()?.pending ?? false

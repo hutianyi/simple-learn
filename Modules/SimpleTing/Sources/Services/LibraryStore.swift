@@ -54,6 +54,10 @@ public enum SimpleTingBackupTransfer {
     public static func exportData() throws -> Data {
         try LibraryStore().exportData(preferences: ListenSettings().snapshot)
     }
+    public static func backupSummary() throws -> String {
+        let library = try LibraryFile.forSimpleTing().load()
+        return "文章 \(library.days.reduce(0) { $0 + $1.articles.count }) 篇及播放设置"
+    }
     public static func validate(_ data: Data) throws -> String {
         let backup = try ListenBackup.decode(data)
         guard backup.preferences != nil else { throw WholeBackupError.message("整体备份缺少简单听播放设置。") }

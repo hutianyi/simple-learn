@@ -16,24 +16,32 @@ enum WholeBackupService {
         WholeBackupCoordinator(endpoints: [
             WholeBackupEndpoint(id: "SimpleJi", title: "简单记", export: { try await SimpleJiBackupTransfer.exportData() },
                 validate: SimpleJiBackupTransfer.validate, restore: { try await SimpleJiBackupTransfer.restore($0) },
-                rawStorage: try rawStorage("SimpleJi", domains: ["com.hutianyi.SimpleXue.SimpleJi"], standardKeys: ["simpleJi.lastCelebratedCompletionDay"])),
+                rawStorage: try rawStorage("SimpleJi", domains: ["com.hutianyi.SimpleXue.SimpleJi"], standardKeys: ["simpleJi.lastCelebratedCompletionDay"]),
+                summary: { try await SimpleJiBackupTransfer.backupSummary() }),
             WholeBackupEndpoint(id: "SimpleSuan", title: "简单算", export: { try SimpleSuanBackupTransfer.exportData() },
-                validate: SimpleSuanBackupTransfer.validate, restore: { try SimpleSuanBackupTransfer.restore($0) }, rawStorage: try rawStorage("SimpleSuan")),
+                validate: SimpleSuanBackupTransfer.validate, restore: { try SimpleSuanBackupTransfer.restore($0) }, rawStorage: try rawStorage("SimpleSuan"),
+                summary: { try SimpleSuanBackupTransfer.backupSummary() }),
             WholeBackupEndpoint(id: "SimpleTing", title: "简单听", export: { try SimpleTingBackupTransfer.exportData() },
                 validate: SimpleTingBackupTransfer.validate, restore: { try SimpleTingBackupTransfer.restore($0) },
-                rawStorage: try rawStorage("SimpleTing", domains: ["com.hutianyi.SimpleXue.SimpleTing"])),
+                rawStorage: try rawStorage("SimpleTing", domains: ["com.hutianyi.SimpleXue.SimpleTing"]),
+                summary: { try SimpleTingBackupTransfer.backupSummary() }),
             WholeBackupEndpoint(id: "SimpleLian", title: "简单练", export: { try SimpleLianBackupTransfer.exportData() },
-                validate: SimpleLianBackupTransfer.validate, restore: { try SimpleLianBackupTransfer.restore($0) }, rawStorage: try rawStorage("SimpleLian")),
+                validate: SimpleLianBackupTransfer.validate, restore: { try SimpleLianBackupTransfer.restore($0) }, rawStorage: try rawStorage("SimpleLian"),
+                summary: { try SimpleLianBackupTransfer.backupSummary() }),
             WholeBackupEndpoint(id: "SimpleBei", title: "简单背", export: { try SimpleBeiBackupTransfer.exportData() },
-                validate: SimpleBeiBackupTransfer.validate, restore: { try SimpleBeiBackupTransfer.restore($0) }, rawStorage: try rawStorage("SimpleBei")),
+                validate: SimpleBeiBackupTransfer.validate, restore: { try SimpleBeiBackupTransfer.restore($0) }, rawStorage: try rawStorage("SimpleBei"),
+                summary: { try SimpleBeiBackupTransfer.backupSummary() }),
             WholeBackupEndpoint(id: "SimpleDu", title: "简单读", export: {
                 try await Task.detached { try SimpleDuBackupTransfer.exportData() }.value
             }, validate: SimpleDuBackupTransfer.validate, restore: { data in
                 try await Task.detached { try SimpleDuBackupTransfer.restore(data) }.value
-            }, rawStorage: try rawStorage("SimpleDu")),
+            }, rawStorage: try rawStorage("SimpleDu"), summary: {
+                try await Task.detached { try SimpleDuBackupTransfer.backupSummary() }.value
+            }),
             WholeBackupEndpoint(id: "SimpleMo", title: "简单默", export: { try SimpleMoBackupTransfer.exportData() },
                 validate: SimpleMoBackupTransfer.validate, restore: { try SimpleMoBackupTransfer.restore($0) },
-                rawStorage: try rawStorage("SimpleMo", domains: ["com.hutianyi.SimpleXue.SimpleMo"]))
+                rawStorage: try rawStorage("SimpleMo", domains: ["com.hutianyi.SimpleXue.SimpleMo"]),
+                summary: { SimpleMoBackupTransfer.backupSummary() })
         ], directory: try ModuleStorage.directory("WholeBackup"), freeDayStore: try FreeDayStore.live(), preservingMissingModules: ["SimpleDu"])
     }
     private static func rawStorage(_ module: String, domains: [String] = [], standardKeys: [String] = []) throws -> WholeBackupRawStorage {
@@ -132,8 +140,7 @@ struct WholeBackupView: View {
             needsRecovery = try coordinator.hasPendingRecovery()
             recoveryStateChanged(needsRecovery)
             if !needsRecovery {
-                let backup = try await coordinator.snapshot(appVersion: WholeBackupService.appVersion)
-                summary = try coordinator.preview(backup)
+                summary = await coordinator.currentSummary()
             }
         } catch { message = "读取备份范围失败：\(error.localizedDescription)" }
     }
@@ -142,9 +149,10 @@ struct WholeBackupView: View {
         defer { busy = false }
         do {
             let coordinator = try WholeBackupService.coordinator()
-            let backup = try await coordinator.snapshot(appVersion: WholeBackupService.appVersion)
-            summary = try coordinator.preview(backup)
-            document = WholeBackupDocument(data: try backup.encoded())
+            let (backup, details) = try await coordinator.exportSnapshot(appVersion: WholeBackupService.appVersion)
+            summary = details
+            let data = try await Task.detached { try backup.encoded() }.value
+            document = WholeBackupDocument(data: data)
             let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
             formatter.calendar = Calendar(identifier: .gregorian); formatter.dateFormat = "yyyy-MM-dd-HHmmss"
             filename = "简单学-整体备份-\(formatter.string(from: backup.exportedAt))"

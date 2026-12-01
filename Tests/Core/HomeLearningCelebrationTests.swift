@@ -46,6 +46,14 @@ final class HomeLearningCelebrationTests: XCTestCase {
         XCTAssertEqual(earned.entries.map(\.moduleName), ["简单记"])
     }
 
+    func testAttendanceRewardCanAppearBeforeTheDailyQuestionGoal() {
+        let suan = ModuleLearningOverview(text: "还差 30 题", isComplete: false,
+            reward: StreakRewardProgress(streak: 7), isRewardEligibleToday: true)
+        let celebration = HomeLearningCelebration(ji: status(true, 2), suan: suan, lian: status(true, 0))
+        XCTAssertFalse(celebration.allComplete)
+        XCTAssertEqual(celebration.rewardedEntries.map(\.moduleName), ["简单算"])
+    }
+
     func testCrossedMilestoneRepeatedVisitAndNextDay() {
         let crossed = status(true, 9, previous: 6)
         for _ in 0..<2 {

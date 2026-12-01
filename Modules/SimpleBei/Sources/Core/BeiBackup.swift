@@ -74,6 +74,10 @@ public enum SimpleBeiBackupTransfer {
         BeiLibraryFile(url: try (directory ?? ModuleStorage.directory("SimpleBei")).appendingPathComponent("Library.json"))
     }
     public static func exportData(directory: URL? = nil) throws -> Data { try BeiBackup(library: file(directory: directory).load()).encoded() }
+    public static func backupSummary() throws -> String {
+        let library = try file(directory: nil).load()
+        return "课文 \(library.passages.count) 篇（含归档）及设置，不含录音"
+    }
     public static func validate(_ data: Data) throws -> String {
         let backup = try BeiBackup.decode(data)
         return "课文 \(backup.library.passages.count) 篇（含归档）及设置，不含录音"

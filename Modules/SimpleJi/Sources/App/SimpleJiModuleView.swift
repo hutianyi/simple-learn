@@ -89,6 +89,14 @@ public enum SimpleJiBackupTransfer {
             }
         }
     }
+    public static func backupSummary() async throws -> String {
+        let context = try await open().newBackgroundContext()
+        return try await context.perform {
+            let words = try context.count(for: WordEntity.fetchRequest())
+            let sessions = try context.count(for: StudySessionEntity.fetchRequest())
+            return "单词 \(words) 个 · 学习会话 \(sessions) 次"
+        }
+    }
     public static func validate(_ data: Data) throws -> String {
         let backup = try BackupService.decodeAndValidate(data)
         return "单词 \(backup.data.words.count) 个 · 学习会话 \(backup.data.studySessions.count) 次"

@@ -49,6 +49,26 @@ public struct SimpleDuModuleView: View {
                     }
                 } else { bookshelf }
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let affected = store.snapshot?.unavailableInstallations, !affected.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("有 \(affected.count) 份阅读包需要修复", systemImage: "exclamationmark.triangle")
+                            .font(.headline)
+                        ScrollView {
+                            ForEach(affected, id: \.key) { item in
+                                Text("\(item.batchID) · 第 \(item.revision) 版")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }.frame(maxHeight: 84)
+                        Button("选择原阅读包修复") { importing = true }
+                            .disabled(store.busy || selecting)
+                    }
+                    .font(.subheadline)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.regularMaterial)
+                }
+            }
             .studyBottomBar {
                 if selecting { selectionActions }
             }
@@ -111,7 +131,13 @@ public struct SimpleDuModuleView: View {
             Text("将删除《\(pendingDeletion?.article.title ?? "")》及其各版本阅读进度和全部做题记录。同包其他文章保留。原始阅读包和以前导出的备份不变。")
         }
         .alert("简单读", isPresented: Binding(get: { store.message != nil }, set: { if !$0 { store.message = nil } })) {
-            Button("好", role: .cancel) {}
+            if let addToListening, !store.listeningRetryIDs.isEmpty {
+                let ids = store.listeningRetryIDs
+                Button("重试添加") {
+                    Task { await store.addToListening(ids, perform: addToListening) }
+                }
+            }
+            Button("好", role: .cancel) { store.clearListeningRetry() }
         } message: { Text(store.message ?? "") }
         .onChange(of: location) { _, _ in
             selectedIDs = []; selecting = false; store.libraryNotice = nil
@@ -298,6 +324,9 @@ private struct DuImportPreview: View {
                             }
                             if kind == .update {
                                 Text("新版本将从头阅读和答题；旧版本的内容与成绩仍保存在完整备份中。")
+                                    .foregroundStyle(.secondary)
+                            } else if kind == .repair {
+                                Text("使用相同批次和版本的原包修复，已保存的阅读及答题记录会保留。")
                                     .foregroundStyle(.secondary)
                             } else if kind == .restore {
                                 Text("已删除的文章将重新加入未读文章，从头阅读和答题；原有其他文章及成绩保留。")

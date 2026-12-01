@@ -28,15 +28,18 @@ public enum SimpleSuanBackupTransfer {
         let data = try PersistenceService.shared.load()
         let activity = PracticeActivity(sessions: data.sessions, now: now)
         let status = activity.overviewStatus
-        return ModuleLearningOverview(text: FreeDayStore.isUsedToday(now: now) ? "免做卡 · 今日已完成" : status.text,
-            isComplete: status.isComplete, reward: activity.rewardProgress)
+        let hasFreeDay = FreeDayStore.isUsedToday(now: now)
+        return ModuleLearningOverview(text: hasFreeDay ? "免做卡 · 今日已完成" : status.text,
+            isComplete: hasFreeDay || status.isComplete, reward: activity.rewardProgress,
+            isRewardEligibleToday: hasFreeDay || activity.isComplete(activity.today))
     }
     public static func exportData() throws -> Data {
         try SuanBackup.encode(PersistenceService.shared.load())
     }
-    public static func validate(_ data: Data) throws -> String {
-        let backup = try SuanBackup.decode(data)
-        return "练习 \(backup.sessions.count) 次 · 作答 \(backup.sessions.reduce(0) { $0 + $1.questions.count }) 题"
+    public static func backupSummary() throws -> String { summary(try PersistenceService.shared.load()) }
+    public static func validate(_ data: Data) throws -> String { summary(try SuanBackup.decode(data)) }
+    private static func summary(_ backup: AppData) -> String {
+        "练习 \(backup.sessions.count) 次 · 作答 \(backup.sessions.reduce(0) { $0 + $1.questions.count }) 题"
     }
     public static func restore(_ data: Data) throws {
         try PersistenceService.shared.save(SuanBackup.decode(data))

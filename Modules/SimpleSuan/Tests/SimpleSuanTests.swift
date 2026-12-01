@@ -138,6 +138,19 @@ final class SimpleSuanTests: XCTestCase {
             calendar: activityCalendar, freeDayKeys: []).hasCompletedDailyGoal)
     }
 
+    func testHomepageShowsRemainingQuestionsAfterEarningAttendance() {
+        let now = activityDate(2026, 10, 6, hour: 20)
+        let first = activitySession(count: 10, at: now)
+        let second = activitySession(count: 30, at: now)
+        let inProgress = PracticeActivity(sessions: [first], now: now, calendar: activityCalendar, freeDayKeys: [])
+        XCTAssertTrue(inProgress.isComplete(now))
+        XCTAssertFalse(inProgress.overviewStatus.isComplete)
+        XCTAssertEqual(inProgress.overviewStatus.text, "已打卡 · 今日 10/40 题，还差 30 题")
+        let finished = PracticeActivity(sessions: [first, second], now: now, calendar: activityCalendar, freeDayKeys: [])
+        XCTAssertTrue(finished.overviewStatus.isComplete)
+        XCTAssertEqual(finished.overviewStatus.text, "今日已完成")
+    }
+
     func testDailyGoalExcludesPartialOtherDaysAndFreeDayCredits() {
         let now = activityDate(2026, 10, 2, hour: 20)
         let yesterday = activityDate(2026, 10, 1, hour: 20)

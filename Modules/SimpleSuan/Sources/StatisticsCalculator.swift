@@ -46,12 +46,17 @@ struct PracticeActivity {
 
     var firstDay: Date { calendar.date(byAdding: .day, value: -364, to: today) ?? today }
     var todayCount: Int { count(on: today) }
-    var hasCompletedDailyGoal: Bool { todayCount >= 40 }
+    static let dailyGoal = 40
+    var hasCompletedDailyGoal: Bool { todayCount >= Self.dailyGoal }
     var isWeekendComplete: Bool {
         WeekendStreak.isWeekendComplete(completedKeys: completedKeys, now: today, calendar: calendar)
     }
     var overviewStatus: (text: String, isComplete: Bool) {
-        return isComplete(today) ? ("今日已完成", true) : ("今日待做40题", false)
+        if hasCompletedDailyGoal || isWeekendComplete { return ("今日已完成", true) }
+        if todayCount > 0 {
+            return ("已打卡 · 今日 \(todayCount)/\(Self.dailyGoal) 题，还差 \(Self.dailyGoal - todayCount) 题", false)
+        }
+        return isComplete(today) ? ("今日已完成", true) : ("今日待做\(Self.dailyGoal)题", false)
     }
     var annualPracticeDays: Int {
         completedKeys.filter { $0 >= OneDayStreakRepair.dayKey(firstDay, calendar: calendar)

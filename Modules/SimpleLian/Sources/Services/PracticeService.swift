@@ -147,10 +147,25 @@ enum PracticeService {
         return session
     }
 
-    static func markPresented(_ attempt: Attempt, context: ModelContext) {
+    static func markPresented(_ attempt: Attempt, context: ModelContext) throws {
         guard attempt.presentedAt == nil else { return }
         attempt.presentedAt = .now
-        try? context.save()
+        do { try context.save() }
+        catch { attempt.presentedAt = nil; throw error }
+    }
+
+    static func navigate(_ session: PracticeSession, to index: Int, presenting attempt: Attempt,
+                         context: ModelContext) throws {
+        let previousIndex = session.currentIndex
+        let previousPresentation = attempt.presentedAt
+        session.currentIndex = index
+        if attempt.presentedAt == nil { attempt.presentedAt = .now }
+        do { try context.save() }
+        catch {
+            session.currentIndex = previousIndex
+            attempt.presentedAt = previousPresentation
+            throw error
+        }
     }
 
     static func commitMarking(session: PracticeSession, context: ModelContext, now: Date = .now) throws {

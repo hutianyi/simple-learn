@@ -55,8 +55,9 @@ struct MoBackup: Codable {
 @MainActor
 public enum SimpleMoBackupTransfer {
     public static func exportData() throws -> Data { try MoBackup.encode(MoBackup.snapshot()) }
-    public static func validate(_ data: Data) throws -> String {
-        let backup = try MoBackup.decode(data)
+    public static func backupSummary() -> String { summary(MoBackup.snapshot()) }
+    public static func validate(_ data: Data) throws -> String { summary(try MoBackup.decode(data)) }
+    private static func summary(_ backup: MoBackup) -> String {
         let count = backup.settings.inputText.split(whereSeparator: \.isNewline).count
         return "默写文本 \(count) 行及播放设置"
     }

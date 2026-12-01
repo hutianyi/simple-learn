@@ -83,6 +83,31 @@ final class WholeBackupTests: XCTestCase {
         do { try await service.restore(invalid, appVersion: "1"); XCTFail("Expected rejection") } catch {}
         XCTAssertTrue(store.writes.isEmpty)
     }
+    func testCurrentSummaryDoesNotExportAndExportValidatesOnce() async throws {
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let data = Data("fixture".utf8)
+        var exports = 0
+        var validations = 0
+        let endpoint = WholeBackupEndpoint(id: "a", title: "模块", export: {
+            exports += 1
+            return data
+        }, validate: { _ in
+            validations += 1
+            return "完整备份"
+        }, restore: { _ in }, summary: { "摘要" })
+        let service = WholeBackupCoordinator(endpoints: [endpoint], directory: folder)
+        let currentSummary = await service.currentSummary()
+        XCTAssertEqual(currentSummary, ["模块：摘要"])
+        XCTAssertEqual(exports, 0)
+        XCTAssertEqual(validations, 0)
+        let result = try await service.exportSnapshot(appVersion: "1")
+        XCTAssertEqual(result.summary, ["模块：完整备份"])
+        XCTAssertEqual(result.backup.modules["a"], data)
+        XCTAssertEqual(exports, 1)
+        XCTAssertEqual(validations, 1)
+    }
+
     func testRoundTripIncludesEmptyModulesAndDate() async throws {
         let folder = try directory(); defer { try? FileManager.default.removeItem(at: folder) }
         let store = Store(); store.values["b"] = Data()

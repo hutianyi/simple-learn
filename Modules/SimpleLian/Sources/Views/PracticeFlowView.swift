@@ -8,6 +8,7 @@ struct PracticeFlowView: View {
     @Bindable var session: PracticeSession
     let close: () -> Void
     @State private var errorMessage: String?
+    @State private var retry: (() -> Void)?
 
     private var initialAttempts: [Attempt] { session.attempts.filter { $0.context != .correction }.sorted { $0.orderIndex < $1.orderIndex } }
 
@@ -15,8 +16,10 @@ struct PracticeFlowView: View {
         NavigationStack {
             Group {
                 switch session.phase {
-                case .answering: AnsweringView(session: session, attempts: initialAttempts)
-                case .marking: MarkingView(session: session, attempts: initialAttempts)
+                case .answering:
+                    AnsweringView(session: session, attempts: initialAttempts, save: save)
+                case .marking:
+                    MarkingView(session: session, attempts: initialAttempts, save: save)
                 case .correction: CorrectionView(session: session)
                 case .summary, .completed: SummaryView(session: session, finish: finish)
                 }
@@ -27,20 +30,45 @@ struct PracticeFlowView: View {
                     ToolbarItem(placement: .cancellationAction) { Button("稍后继续", action: pause) }
                 }
             }
-            .alert("操作失败", isPresented: .constant(errorMessage != nil), presenting: errorMessage) { _ in
-                Button("好") { errorMessage = nil }
-            } message: { Text($0) }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let errorMessage {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label("无法保存练习", systemImage: "exclamationmark.triangle")
+                                .font(.headline)
+                            Text(errorMessage).font(.footnote)
+                        }
+                        Spacer()
+                        Button("重试保存") { retry?() }.buttonStyle(.borderedProminent)
+                    }
+                    .padding()
+                    .background(.regularMaterial)
+                }
+            }
+        }
+    }
+
+    private func save(_ action: @escaping () throws -> Void) {
+        do {
+            try action()
+            retry = nil
+            errorMessage = nil
+        } catch {
+            retry = { save(action) }
+            errorMessage = error.localizedDescription
         }
     }
 
     private func pause() {
-        do { try context.save(); close() }
-        catch { errorMessage = error.localizedDescription }
+        save { try context.save(); close() }
     }
 
     private func finish() {
-        do { try PracticeService.complete(session, context: context); close() }
-        catch { errorMessage = error.localizedDescription }
+        save {
+            do { try PracticeService.complete(session, context: context) }
+            catch { context.rollback(); throw error }
+            close()
+        }
     }
 }
 
@@ -49,6 +77,7 @@ private struct AnsweringView: View {
     @Environment(\.modelContext) private var context
     @Bindable var session: PracticeSession
     let attempts: [Attempt]
+    let save: (@escaping () throws -> Void) -> Void
 
     private var current: Attempt? { attempts.indices.contains(session.currentIndex) ? attempts[session.currentIndex] : nil }
 
@@ -65,24 +94,37 @@ private struct AnsweringView: View {
                     }
                     .frame(maxWidth: 760, alignment: .leading).padding(32).frame(maxWidth: .infinity)
                 }
-                .onAppear { PracticeService.markPresented(current, context: context) }
+                .id(current.id)
+                .onAppear { save { try PracticeService.markPresented(current, context: context) } }
             }
             HStack {
-                Button("上一题") { session.currentIndex -= 1; save() }.disabled(session.currentIndex == 0)
+                Button("上一题") { move(to: session.currentIndex - 1) }.disabled(session.currentIndex == 0)
                 Spacer()
                 Text("\(min(session.currentIndex + 1, attempts.count)) / \(attempts.count)").foregroundStyle(.secondary)
                 Spacer()
                 if session.currentIndex + 1 < attempts.count {
-                    Button("下一题") { session.currentIndex += 1; save() }.buttonStyle(.borderedProminent).foregroundStyle(theme.buttonForeground)
+                    Button("下一题") { move(to: session.currentIndex + 1) }.buttonStyle(.borderedProminent).foregroundStyle(theme.buttonForeground)
                 } else {
-                    Button("开始核对") { session.phase = .marking; save() }.buttonStyle(.borderedProminent).foregroundStyle(theme.buttonForeground)
+                    Button("开始核对", action: beginMarking).buttonStyle(.borderedProminent).foregroundStyle(theme.buttonForeground)
                 }
             }
             .padding(24).background(.bar)
         }
         .navigationTitle("做题")
     }
-    private func save() { try? context.save() }
+    private func move(to index: Int) {
+        guard attempts.indices.contains(index) else { return }
+        let attempt = attempts[index]
+        save { try PracticeService.navigate(session, to: index, presenting: attempt, context: context) }
+    }
+
+    private func beginMarking() {
+        save {
+            session.phase = .marking
+            do { try context.save() }
+            catch { session.phase = .answering; throw error }
+        }
+    }
 }
 
 private struct MarkingView: View {
@@ -90,14 +132,14 @@ private struct MarkingView: View {
     @Environment(\.modelContext) private var context
     @Bindable var session: PracticeSession
     let attempts: [Attempt]
+    let save: (@escaping () throws -> Void) -> Void
     @State private var confirms = false
-    @State private var errorMessage: String?
 
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 20) {
                 ForEach(attempts) { attempt in
-                    MarkingCard(attempt: attempt) { try? context.save() }
+                    MarkingCard(attempt: attempt) { save { try context.save() } }
                 }
                 Button("确认判定结果") { confirms = true }
                     .buttonStyle(.borderedProminent).foregroundStyle(theme.buttonForeground).controlSize(.large)
@@ -110,12 +152,14 @@ private struct MarkingView: View {
         .confirmationDialog("确认后会更新复习安排", isPresented: $confirms, titleVisibility: .visible) {
             Button("确认并继续") { commit() }
         }
-        .alert("无法确认", isPresented: .constant(errorMessage != nil), presenting: errorMessage) { _ in Button("好") { errorMessage = nil } } message: { Text($0) }
     }
 
     private func commit() {
-        do { try PracticeService.commitMarking(session: session, context: context) }
-        catch { errorMessage = error.localizedDescription }
+        save {
+            if context.hasChanges { try context.save() }
+            do { try PracticeService.commitMarking(session: session, context: context) }
+            catch { context.rollback(); throw error }
+        }
     }
 }
 
@@ -200,7 +244,7 @@ private struct CorrectionView: View {
                             Text("订正跟进题").font(.title2.bold())
                             MarkdownView(text: question.promptMarkdown).font(.title3)
                             Label("请先在纸上完成，再查看答案。", systemImage: "doc.text") .foregroundStyle(.secondary)
-                            Button("查看答案") { progress.stage = .awaitingGrade; PracticeService.markPresented(attempt, context: context); save() }
+                            Button("查看答案") { showAnswer(for: attempt, progress: progress) }
                                 .buttonStyle(.borderedProminent).foregroundStyle(theme.buttonForeground)
                         }
                     case .awaitingGrade:
@@ -226,6 +270,18 @@ private struct CorrectionView: View {
         }
         .navigationTitle("订正")
         .alert("订正遇到问题", isPresented: .constant(errorMessage != nil), presenting: errorMessage) { _ in Button("好") { errorMessage = nil } } message: { Text($0) }
+    }
+
+    private func showAnswer(for attempt: Attempt, progress: SessionGroupProgress) {
+        let previousPresentation = attempt.presentedAt
+        progress.stage = .awaitingGrade
+        if attempt.presentedAt == nil { attempt.presentedAt = .now }
+        do { try context.save() }
+        catch {
+            attempt.presentedAt = previousPresentation
+            progress.stage = .pendingFollowup
+            errorMessage = error.localizedDescription
+        }
     }
 
     private func wrongAttempts(for group: ProblemGroup) -> [Attempt] {

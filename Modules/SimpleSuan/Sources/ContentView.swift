@@ -42,7 +42,7 @@ struct StartPracticeView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var mode: PracticeMode = .mixed
     @State private var mixedOperations = Set(OperationType.allCases)
-    @State private var questionCount = 40
+    @State private var questionCount = PracticeActivity.dailyGoal
     @State private var practice: PracticeViewModel?
     @State private var repairOffer: OneDayStreakRepair.Offer?
     @State private var repairError: String?
@@ -63,8 +63,8 @@ struct StartPracticeView: View {
                 Label("周末已完成", systemImage: "checkmark.circle.fill")
                     .font(.title2.bold()).foregroundStyle(theme.accent)
             } else {
-                Text(FreeDayStore.isUsedToday(now: now) ? "免做卡 · 今天已打卡，也可以自愿练习。"
-                    : "选择题型和题目数量，开始心算练习。")
+                let prompt = activity.todayCount > 0 ? activity.overviewStatus.text : "选择题型和题目数量，开始心算练习。"
+                Text(FreeDayStore.isUsedToday(now: now) ? "免做卡 · 今天已打卡，也可以自愿练习。" : prompt)
                     .font(.title3).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                 VStack(alignment: .leading, spacing: 12) {

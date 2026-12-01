@@ -9,6 +9,45 @@ import re
 import tempfile
 import zipfile
 
+def question_preflight(content):
+    """Catch question errors before creating a package for either app."""
+    for article_index, article in enumerate(content["articles"], start=1):
+        article_label = f"第 {article_index} 篇《{article.get('title', '')}》"
+        paragraph_ids = {
+            paragraph["id"]
+            for unit in article["units"]
+            for paragraph in unit["paragraphs"]
+        }
+        questions = article.get("questions")
+        if not isinstance(questions, list) or not 1 <= len(questions) <= 60:
+            raise ValueError(f"{article_label}需要 1 至 60 道题。")
+        question_ids = set()
+        for number, question in enumerate(questions, start=1):
+            label = f"{article_label}第 {number} 题"
+            if not isinstance(question, dict):
+                raise ValueError(f"{label}格式无效。")
+            question_id = question.get("id")
+            if not isinstance(question_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", question_id):
+                raise ValueError(f"{label}的题目编号无效。")
+            if question_id in question_ids:
+                raise ValueError(f"{label}的题目编号重复。")
+            question_ids.add(question_id)
+            options = question.get("options")
+            if (not isinstance(options, list) or len(options) != 4
+                    or any(not isinstance(option, str) or not option.strip() for option in options)
+                    or len(set(options)) != 4):
+                raise ValueError(f"{label}需要四个不同的非空选项。")
+            answer = question.get("answer")
+            if type(answer) is not int or not 0 <= answer < len(options):
+                raise ValueError(f"{label}的答案应为 0 至 3 的整数。")
+            evidence = question.get("evidence")
+            if not isinstance(evidence, list):
+                raise ValueError(f"{label}的正文依据应为段落编号列表。")
+            for paragraph_id in evidence:
+                if not isinstance(paragraph_id, str) or paragraph_id not in paragraph_ids:
+                    raise ValueError(f"{label}引用了不存在的段落 {paragraph_id!r}。")
+
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--content', required=True, type=Path)
 parser.add_argument('--assets', required=True, type=Path, help='Root containing paths such as images/photo.jpg')
@@ -24,9 +63,13 @@ if not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', args.batch_id) or not 1 <= args.rev
 if args.output.exists():
     parser.error('Output already exists; use a new filename. Existing files are never overwritten.')
 content_bytes = args.content.read_bytes()
-content = json.loads(content_bytes)
-if not 1 <= len(content['articles']) <= 30 or len(content_bytes) > 2 * 1024 * 1024:
-    parser.error('Content exceeds v1 limits.')
+try:
+    content = json.loads(content_bytes)
+    if not 1 <= len(content['articles']) <= 30 or len(content_bytes) > 2 * 1024 * 1024:
+        parser.error('Content exceeds v1 limits.')
+    question_preflight(content)
+except (ValueError, KeyError, TypeError, AttributeError) as error:
+    parser.error(f'正文或题目校验失败：{error}')
 files = {'content.json': content_bytes}
 asset_root = args.assets.resolve()
 for image in content['images']:

@@ -15,6 +15,7 @@ for source_dir, destination in [
     for source in source_dir.glob('*.swift'):
         shutil.copy2(source, destination/source.name)
 shutil.copy2(root/'Modules/SimpleDu/Sources/Views/DuPagination.swift', work/'Sources/SimpleDu/DuPagination.swift')
+shutil.copy2(root/'Modules/SimpleDu/Sources/Views/DuStore.swift', work/'Sources/SimpleDu/DuStore.swift')
 shell = work/'Sources/StudyShell'
 shell.mkdir(parents=True)
 for name in ['ModuleSession.swift', 'WholeBackup.swift', 'AudioOwnership.swift']:

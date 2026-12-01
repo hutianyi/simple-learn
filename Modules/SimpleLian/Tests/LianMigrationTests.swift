@@ -72,7 +72,7 @@ func leavingPracticeResumesSavedCheckpoint(checkpoint: String) throws {
         try PracticeService.gradeCorrection(.wrong, progress: progress, context: context)
         let followup = try #require(try PracticeService.makeCorrectionAttempt(for: progress, context: context))
         if checkpoint == "awaitingGrade" {
-            PracticeService.markPresented(followup, context: context)
+            try PracticeService.markPresented(followup, context: context)
             progress.stage = .awaitingGrade
         }
     }

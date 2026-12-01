@@ -9,6 +9,7 @@ final class DuStore {
     var saving = false
     var loadError: String?
     var message: String?
+    private(set) var listeningRetryIDs: [String] = []
     var libraryNotice: String?
     var previews: [DuImportItem] = []
     private var repository: DuRepository?
@@ -66,6 +67,8 @@ final class DuStore {
                 let detail: String
                 if kind == .restore {
                     detail = "已重新加入 \(max(0, value.books.count - previousCount)) 篇，其他文章与记录保留"
+                } else if kind == .repair {
+                    detail = "已修复 \(package.manifest.batchID) 第 \(package.manifest.revision) 版"
                 } else {
                     detail = kind.canImport ? "已导入 \(package.content.articles.count) 篇" : kind.rawValue + "，已跳过"
                 }
@@ -108,6 +111,7 @@ final class DuStore {
         defer { saving = false }
         var completed = 0
         var failures: [String] = []
+        listeningRetryIDs = []
         for id in ids {
             guard let book = booksByID[id] else {
                 failures.append("所选文章已更新，请返回列表重试。")
@@ -118,12 +122,15 @@ final class DuStore {
                 completed += 1
                 if ids.count == 1 { message = result }
             } catch {
+                listeningRetryIDs.append(id)
                 failures.append("《\(book.article.title)》：\(error.localizedDescription)")
             }
         }
         if ids.count > 1, completed > 0 { libraryNotice = "已同步到简单听 · \(completed) 篇" }
         if !failures.isEmpty { message = "未能添加到简单听：\n" + failures.joined(separator: "\n") }
     }
+    func clearListeningRetry() { listeningRetryIDs = [] }
+
     func answerListeningOffer(_ id: String, add: Bool, perform: @MainActor (SimpleDuListeningArticle) async throws -> String) async {
         guard !busy, !saving, let repository else { return }
         saving = true

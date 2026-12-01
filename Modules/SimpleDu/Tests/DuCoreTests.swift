@@ -187,6 +187,69 @@ final class DuCoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: disk.indexURL), Data("broken".utf8))
     }
 
+    @MainActor
+    func testListeningRetryTargetsOnlyTheFailedBooks() async throws {
+        let store = DuStore()
+        let pack = try package(count: 2)
+        let installation = DuInstallation(key: pack.key, batchID: pack.manifest.batchID,
+            revision: pack.manifest.revision, sequence: 1, importedAt: Date())
+        var index = DuIndex()
+        index.installations = [installation]
+        store.snapshot = DuSnapshot(index: index, packages: [pack.key: pack])
+        let ids = store.books.map(\.id)
+        let failedID = try XCTUnwrap(ids.last)
+        await store.addToListening(ids) { article in
+            if article.sourceID == failedID { throw DuError("写入失败") }
+            return "已添加"
+        }
+        XCTAssertEqual(store.listeningRetryIDs, [failedID])
+        var retried: [String] = []
+        await store.addToListening(store.listeningRetryIDs) { article in
+            retried.append(article.sourceID)
+            return "已添加"
+        }
+        XCTAssertEqual(retried, [failedID])
+        XCTAssertTrue(store.listeningRetryIDs.isEmpty)
+    }
+
+    func testOneDamagedPackageDoesNotBlockOtherBooksAndOriginalRepairsProgress() async throws {
+        let directory = try folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let original = try package(batch: "broken")
+        let other = try package(batch: "other")
+        let repository = DuRepository(directory: directory)
+        let installed = try await repository.install(original).0
+        let originalBook = try XCTUnwrap(installed.books.first)
+        var progress = originalBook.progress
+        try progress.select(1, question: originalBook.article.questions[0])
+        _ = try await repository.saveProgress(progress, bookID: originalBook.id)
+        _ = try await repository.install(other)
+
+        let disk = DuDisk(directory: directory)
+        let damaged = Data("damaged".utf8)
+        try damaged.write(to: disk.archiveURL(original.key))
+        let reopened = DuRepository(directory: directory)
+        let partial = try await reopened.load()
+        XCTAssertEqual(partial.books.map(\.package.key), [other.key])
+        XCTAssertEqual(partial.unavailableInstallations.map(\.batchID), ["broken"])
+        XCTAssertEqual(try SimpleDuBackupTransfer.backupSummary(directory: directory), "阅读包 2 批 · 含 2 个已安装版本")
+        XCTAssertThrowsError(try SimpleDuBackupTransfer.exportData(directory: directory))
+        let otherBook = try XCTUnwrap(partial.books.first)
+        _ = try await reopened.arrangeArticles([otherBook.id], action: .markRead)
+
+        let conflicting = try package(batch: "broken") { $0.articles[0].title = "Different" }
+        XCTAssertEqual(DuRepository.kind(conflicting, in: partial), .conflict)
+        let (repaired, kind) = try await reopened.install(original)
+        XCTAssertEqual(kind, .repair)
+        XCTAssertTrue(repaired.unavailable.isEmpty)
+        XCTAssertEqual(repaired.books.first { $0.id == originalBook.id }?.progress, progress)
+        XCTAssertTrue(repaired.books.first { $0.id == otherBook.id }?.isRead == true)
+        XCTAssertEqual(try disk.load().books.count, 2)
+        let preserved = try FileManager.default.contentsOfDirectory(
+            at: directory.appendingPathComponent("PreservedFiles"), includingPropertiesForKeys: nil)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(preserved.first)), damaged)
+    }
+
     func testRestoreRepairsDamagedPackageAndKeepsOriginalBytes() async throws {
         let directory = try folder(); defer { try? FileManager.default.removeItem(at: directory) }
         let repo = DuRepository(directory: directory)

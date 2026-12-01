@@ -36,6 +36,39 @@ private func practiceFixture() throws -> (ModelContainer, ModelContext, ImportBa
 }
 
 @MainActor
+@Test func failedNavigationLeavesCurrentQuestionAndPresentationUnchanged() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LianNavigation-\(UUID())")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("test.store")
+    func open(allowsSave: Bool) throws -> ModelContainer {
+        let configuration = ModelConfiguration("test", schema: AppSchema.schema, url: url,
+            allowsSave: allowsSave, cloudKitDatabase: .none)
+        return try ModelContainer(for: AppSchema.schema, configurations: configuration)
+    }
+    do {
+        let container = try open(allowsSave: true)
+        let context = ModelContext(container)
+        let session = PracticeSession(mode: .daily, dayKey: "2026-12-01")
+        let attempt = Attempt(orderIndex: 1, context: .initial, eligibleForCredit: true)
+        context.insert(session)
+        context.insert(attempt)
+        session.attempts.append(attempt)
+        try context.save()
+    }
+    let readOnly = try open(allowsSave: false)
+    let context = ModelContext(readOnly)
+    context.autosaveEnabled = false
+    let session = try #require(context.fetch(FetchDescriptor<PracticeSession>()).first)
+    let attempt = try #require(session.attempts.first)
+    #expect(throws: (any Error).self) {
+        try PracticeService.navigate(session, to: 1, presenting: attempt, context: context)
+    }
+    #expect(session.currentIndex == 0)
+    #expect(attempt.presentedAt == nil)
+}
+
+@MainActor
 @Test func saturdayCompletionCoversSundayWithoutMovingLianReviewsAndSurvivesBackup() throws {
     let (container, context, batch) = try practiceFixture()
     _ = container
@@ -223,7 +256,7 @@ private func practiceFixture() throws -> (ModelContainer, ModelContext, ImportBa
         #expect(correction.question?.id == initial.question?.id)
         #expect(correction.id != initial.id)
         #expect(!correction.eligibleForCredit)
-        PracticeService.markPresented(correction, context: context)
+        try PracticeService.markPresented(correction, context: context)
         try PracticeService.gradeCorrection(.wrong, progress: progress, context: context)
         #expect(progress.correctionFailureCount == failure)
         #expect(progress.stage == (failure == 3 ? .needsExplanation : .pendingReview))

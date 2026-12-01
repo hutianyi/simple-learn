@@ -49,11 +49,14 @@ public struct ModuleLearningOverview {
     public let text: String
     public let isComplete: Bool
     public let reward: StreakRewardProgress?
+    public let isRewardEligibleToday: Bool
 
-    public init(text: String, isComplete: Bool, reward: StreakRewardProgress? = nil) {
+    public init(text: String, isComplete: Bool, reward: StreakRewardProgress? = nil,
+                isRewardEligibleToday: Bool? = nil) {
         self.text = text
         self.isComplete = isComplete
         self.reward = reward
+        self.isRewardEligibleToday = isRewardEligibleToday ?? isComplete
     }
 }
 
@@ -81,7 +84,7 @@ public struct HomeLearningCelebration {
         let complete = allComplete
         entries = [("简单记", ji), ("简单算", suan)].compactMap { name, status in
             // Yesterday's retained streak must never announce a new reward before today's completion.
-            guard let status, status.isComplete, let progress = status.reward,
+            guard let status, status.isRewardEligibleToday, let progress = status.reward,
                   complete || progress.isRewardDay else { return nil }
             return Entry(moduleName: name, progress: progress)
         }
