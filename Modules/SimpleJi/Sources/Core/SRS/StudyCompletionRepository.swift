@@ -95,8 +95,6 @@ final class StudyCompletionRepository {
         let words = try context.fetch(WordEntity.fetchRequest()).filter {
             !day.scope.masteredTerms.contains(EnglishNormalizer.normalize($0.english))
         }
-        // A finished daily queue may still leave overdue words outside its limit.
-        // Today's excess is deferred; previous days' eligible debt blocks completion.
         let pendingRegularWords = words.filter { word in
             guard let state = word.dictationState else { return false }
             return state.englishVersion == DictationAnswerMatcher.normalize(word.english)
@@ -104,14 +102,15 @@ final class StudyCompletionRepository {
                 && (state.nextReviewDate.map { $0 < tomorrow } ?? false)
                 && (state.formalNotBefore ?? .distantPast) <= now && state.lastFormalDay != key
         }
-        let overduePending = pendingRegularWords.contains {
+        // Only a requested streak repair requires clearing overdue words outside today's queue.
+        let repairHasOverdueWords = day.repair?.status == .accepted && pendingRegularWords.contains {
             ($0.dictationState?.nextReviewDate ?? .distantFuture) < start
         }
         let newWordsPending = words.contains { word in
             !(day.scope.baselineWordIDs?.contains(word.id) ?? (word.createdAt < start))
                 && DictationEligibility.canStartDirectly(word: word, now: now, calendar: calendar)
         }
-        if unfinished || overduePending {
+        if unfinished || repairHasOverdueWords {
             day.dictationComplete = false
         } else if let today = dictationDays.first(where: { $0.dayKey == key }) {
             let items = try JSONDecoder().decode([DictationItem].self, from: today.tasksData)

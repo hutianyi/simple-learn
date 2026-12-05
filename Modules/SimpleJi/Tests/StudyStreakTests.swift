@@ -486,9 +486,10 @@ final class StudyStreakTests: XCTestCase {
                     recognized: item.english, now: date(3))
             }
             let finished = try await repository.today(now: date(3))
-            XCTAssertFalse(finished.isComplete, "Two previous days' words remain outside today's allowance")
+            XCTAssertEqual(finished.isComplete, !accepted,
+                "Only an accepted streak repair waits for overdue words outside today's allowance")
             XCTAssertEqual(finished.repair?.status, accepted ? .accepted : .declined)
-            XCTAssertEqual(StudyStreak.count(completedDays: [completed(1), finished], now: date(3), calendar: calendar), 0)
+            XCTAssertEqual(StudyStreak.count(completedDays: [completed(1), finished], now: date(3), calendar: calendar), accepted ? 0 : 1)
             let exhaustedAfter = try await repository.dictationAllowanceExhausted(now: date(3))
             XCTAssertTrue(exhaustedAfter, "The repair flow must stop rather than reopen the completed queue")
             let next = try await dictation.loadOrCreateDay(limit: 10, campaign: campaign, now: date(4))
@@ -554,7 +555,7 @@ final class StudyStreakTests: XCTestCase {
         XCTAssertEqual(try controller.container.viewContext.fetch(DictationEventEntity.fetchRequest()).filter { $0.kind == "formal" }.count, 50)
     }
 
-    func testOverdueWordsOutsideCompletedDailyAllowanceBlockCelebration() async throws {
+    func testOverdueWordsOutsideCompletedDailyAllowanceCarryForwardWithoutBlockingCelebration() async throws {
         let (controller, repository, ids, campaign) = try limitedOverdueFixture(overdue: 6, dueToday: 1)
         let day = try await repository.loadOrCreateDay(limit: 5, campaign: campaign, now: date(3))
         XCTAssertEqual(day.items.count, 5)
@@ -562,11 +563,11 @@ final class StudyStreakTests: XCTestCase {
         for item in day.items {
             _ = try await repository.submitFormal(dayID: day.id, wordID: item.wordID, recognized: item.english, now: date(3))
         }
-        let unfinished = try snapshot(controller, day: 3)
-        XCTAssertFalse(unfinished.dictationComplete)
-        XCTAssertFalse(unfinished.isComplete)
-        XCTAssertNil(unfinished.completedAt)
-        XCTAssertFalse(StudyStreak.shouldCelebrate(day: unfinished, todayKey: unfinished.dayKey, lastCelebratedKey: ""))
+        let finished = try snapshot(controller, day: 3)
+        XCTAssertTrue(finished.dictationComplete)
+        XCTAssertTrue(finished.isComplete)
+        XCTAssertEqual(finished.completedAt, date(3))
+        XCTAssertTrue(StudyStreak.shouldCelebrate(day: finished, todayKey: finished.dayKey, lastCelebratedKey: ""))
         let reopened = try await repository.loadOrCreateDay(limit: 5, campaign: campaign, now: date(3))
         XCTAssertEqual(reopened.items.count, 5, "Do not bypass the daily allowance to clear debt")
         XCTAssertEqual(reopened.phase, .complete)
@@ -577,7 +578,7 @@ final class StudyStreakTests: XCTestCase {
             _ = try await repository.submitFormal(dayID: next.id, wordID: item.wordID, recognized: item.english, now: date(4))
         }
         XCTAssertTrue(try snapshot(controller, day: 4).isComplete)
-        XCTAssertFalse(try snapshot(controller, day: 3).isComplete, "Clearing debt later must not rewrite yesterday")
+        XCTAssertEqual(try snapshot(controller, day: 3), finished)
     }
 
     func testOverdueFirstFormalWordAlsoPrecedesTodaysRegularReview() async throws {
@@ -947,12 +948,15 @@ final class StudyStreakTests: XCTestCase {
         XCTAssertFalse(context.hasChanges)
     }
 
-    func testOverviewDoesNotCountOverdueWordsOutsideCompletedDailyAllowance() async throws {
+    func testOverviewCountsDayCompleteWithOverdueWordsOutsideCompletedDailyAllowance() async throws {
         let (controller, repository, _, campaign) = try limitedOverdueFixture(overdue: 2, dueToday: 1)
         let day = try await repository.loadOrCreateDay(limit: 1, campaign: campaign, now: date(3))
         let item = try XCTUnwrap(day.items.first)
         _ = try await repository.submitFormal(dayID: day.id, wordID: item.wordID, recognized: item.english, now: date(3))
-        XCTAssertEqual(try StudyCompletionRepository.overview(in: controller.container.viewContext, now: date(3), baseline: campaign, masteredTerms: [], dictationLimit: 1, calendar: calendar), "暂无到期任务")
+        let status = try StudyCompletionRepository.overviewStatus(in: controller.container.viewContext,
+            now: date(3), baseline: campaign, masteredTerms: [], dictationLimit: 1, calendar: calendar)
+        XCTAssertEqual(status.text, "今日已完成")
+        XCTAssertTrue(status.isComplete)
     }
 
     func testOverviewDoesNotReopenCompletedDailyAllowance() async throws {

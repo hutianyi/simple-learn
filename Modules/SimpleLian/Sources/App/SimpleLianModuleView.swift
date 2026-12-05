@@ -54,10 +54,13 @@ public enum SimpleLianBackupTransfer {
         return try PracticeService.overviewStatus(context: container.mainContext, day: DayKey.make(from: now))
     }
     public static func backupSummary() throws -> String {
-        let context = try open().mainContext
-        let questions = try context.fetchCount(FetchDescriptor<Question>())
-        let sessions = try context.fetchCount(FetchDescriptor<PracticeSession>())
-        return "题目 \(questions) 道 · 练习会话 \(sessions) 次"
+        let container = try open()
+        return try withExtendedLifetime(container) {
+            let context = container.mainContext
+            let questions = try context.fetchCount(FetchDescriptor<Question>())
+            let sessions = try context.fetchCount(FetchDescriptor<PracticeSession>())
+            return "题目 \(questions) 道 · 练习会话 \(sessions) 次"
+        }
     }
     public static func validate(_ data: Data) throws -> String {
         let backup = try BackupService.validate(data)

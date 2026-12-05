@@ -1,6 +1,23 @@
 import XCTest
 
 final class ModuleNavigationTests: XCTestCase {
+    func testHomeBackupOpensAndShowsPracticeSummary() {
+        let app = XCUIApplication()
+        app.launch()
+
+        let backup = app.buttons["home.backup"]
+        XCTAssertTrue(backup.waitForExistence(timeout: 10))
+        XCTAssertTrue(expectation(for: NSPredicate(format: "enabled == true"),
+            evaluatedWith: backup).fulfillWithin(timeout: 10))
+        backup.tap()
+
+        let summary = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "简单练：题目 ")).firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["backup.exportAll"].isEnabled)
+        app.buttons["完成"].tap()
+        XCTAssertTrue(backup.waitForExistence(timeout: 5))
+    }
+
     func testSimpleJiPagesKeepBottomNavigationWhenSwitchingDirectly() {
         let app = XCUIApplication()
         app.launch()
