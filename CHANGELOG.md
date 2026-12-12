@@ -1,4 +1,6 @@
-# 版本记录
+# iPad 版本记录
+
+[项目首页](README.md) · [中文使用与开发指南](README.zh-CN.md) · [GitHub Releases](https://github.com/hutianyi/simple-learn/releases) · [安卓电视版更新记录](简单读%20-%20安卓电视版/CHANGELOG.md)
 
 ## 3.0.6 · iPad 正式版 · 2026-12-05
 

@@ -1,4 +1,8 @@
-# 简单读 · 安卓电视版
+# Simple Learn Reader for Android TV · 简单读
+
+An Android TV reader for illustrated `.simpledu` packs, with offline paging, multiple-choice questions, and local progress. Requires Android 7.0 (API 24) or later. Build the APK locally and use ADB to install it and transfer packs. The TV reader shares the [reading pack format](../Modules/SimpleDu/阅读包格式-v1.md) with the [iPad app](../README.md). See the [TV changelog](CHANGELOG.md) for its independent release history.
+
+## 中文说明
 
 电视版 0.1.2，支持 Android 7.0（API 24）及以上。导入现有 `.simpledu` v1 阅读包后，可离线选文章、图文翻页、做选择题及查看结果。电视独立保存进度。
 
