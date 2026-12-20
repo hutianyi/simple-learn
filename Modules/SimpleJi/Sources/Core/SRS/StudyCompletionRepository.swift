@@ -22,11 +22,12 @@ final class StudyCompletionRepository {
         if try isWeekendComplete(in: context, now: now, calendar: calendar) {
             return ("今日已完成", true)
         }
-        let tomorrow = DictationEligibility.nextDay(after: now, calendar: calendar)
         let key = DictationEligibility.dayKey(for: now, calendar: calendar)
         let allWords = try context.fetch(WordEntity.fetchRequest())
         guard !allWords.isEmpty else { return ("还没有单词", false) }
-        let cards = try context.fetch(ReviewStateEntity.fetchRequest()).filter { $0.nextReviewDate < tomorrow }.count
+        let cardRequest = ReviewStateEntity.fetchRequest()
+        cardRequest.predicate = ReviewRepository.duePredicate(now: now, calendar: calendar)
+        let cards = try context.count(for: cardRequest)
         let completion = try context.fetch(StudyCompletionDayEntity.fetchRequest()).first { $0.dayKey == key }
         let complete = try completion.map { try JSONDecoder().decode(StudyCompletionDay.self, from: $0.snapshotData).isComplete } ?? false
         let day = try DictationRepository.previewDay(in: context, limit: dictationLimit,
@@ -64,7 +65,8 @@ final class StudyCompletionRepository {
                         calendar: Calendar = .current, scope: StudyCompletionScope? = nil) throws {
         let key = DictationEligibility.dayKey(for: now, calendar: calendar)
         let start = calendar.startOfDay(for: now)
-        let tomorrow = DictationEligibility.nextDay(after: now, calendar: calendar)
+        let window = WeekendStreak.combinedStudyWindow(containing: now, calendar: calendar)
+        let windowKey = DictationEligibility.dayKey(for: window.start, calendar: calendar)
         let request = StudyCompletionDayEntity.fetchRequest()
         request.predicate = NSPredicate(format: "dayKey == %@", key)
         let existing = try context.fetch(request).first
@@ -74,6 +76,7 @@ final class StudyCompletionRepository {
         if let scope { day.scope = scope }
 
         let cards = try context.fetch(ReviewStateEntity.fetchRequest())
+        let duePredicate = ReviewRepository.duePredicate(now: now, calendar: calendar)
         let events = try context.fetch(ReviewEventEntity.fetchRequest()).filter {
             $0.reviewedAt >= start && $0.reviewedAt <= now
         }
@@ -81,7 +84,7 @@ final class StudyCompletionRepository {
             $0.practiceMode == PracticeMode.scheduled.rawValue && !$0.isSameSessionRetry
         }.map { $0.reviewState.id })
         day.requiredCardIDs.formUnion(cards.filter {
-            $0.nextReviewDate < tomorrow && !day.answeredCardIDs.contains($0.id)
+            duePredicate.evaluate(with: $0) && !day.answeredCardIDs.contains($0.id)
         }.map(\.id))
         day.requiredCardIDs.formUnion(day.answeredCardIDs)
         day.requiredCardIDs.formIntersection(Set(cards.map(\.id)))
@@ -99,8 +102,9 @@ final class StudyCompletionRepository {
             guard let state = word.dictationState else { return false }
             return state.englishVersion == DictationAnswerMatcher.normalize(word.english)
                 && (state.initialCopyCompletedAt != nil || state.totalFormal > 0)
-                && (state.nextReviewDate.map { $0 < tomorrow } ?? false)
-                && (state.formalNotBefore ?? .distantPast) <= now && state.lastFormalDay != key
+                && (state.nextReviewDate.map { $0 < window.end } ?? false)
+                && (state.formalNotBefore ?? .distantPast) <= now
+                && (state.lastFormalDay.map { $0 < windowKey || $0 > key } ?? true)
         }
         // Only a requested streak repair requires clearing overdue words outside today's queue.
         let repairHasOverdueWords = day.repair?.status == .accepted && pendingRegularWords.contains {
@@ -122,8 +126,15 @@ final class StudyCompletionRepository {
                 let selected = day.scope.baselineWordIDs?.contains(word.id) ?? (word.createdAt < start)
                 return selected && !tested.contains(word.id) && (word.dictationState?.totalFormal ?? 0) == 0
             }
-            day.dictationComplete = !baselinePending && pendingRegularWords.isEmpty
-                && (previous?.isComplete == true || !newWordsPending)
+            let priorWeekendItems = try dictationDays.filter { $0.dayKey >= windowKey && $0.dayKey < key }
+                .flatMap { try JSONDecoder().decode([DictationItem].self, from: $0.tasksData) }
+            let weekendLimit = day.scope.dailyDictationLimit.map { dailyLimit in
+                baselinePending && dailyLimit == 0 ? 100 : dailyLimit * 2
+            } ?? 0
+            let weekendAllowanceUsed = weekendLimit > 0
+                && priorWeekendItems.filter { $0.formalResult != nil }.count >= weekendLimit
+            day.dictationComplete = weekendAllowanceUsed || (!baselinePending && pendingRegularWords.isEmpty
+                && (previous?.isComplete == true || !newWordsPending))
         }
         let dictationEvents = try context.fetch(DictationEventEntity.fetchRequest())
         day.hasActivity = !events.isEmpty || dictationEvents.contains {

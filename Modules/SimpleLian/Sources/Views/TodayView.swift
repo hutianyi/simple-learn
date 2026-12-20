@@ -108,13 +108,16 @@ struct TodayView: View {
         if active != nil { return "有一组练习还没有完成。" }
         if due.isEmpty && !unavailable.isEmpty { return "有 \(unavailable.count) 个到期题型缺少可用题目，请先处理下方提示。" }
         if due.isEmpty { return "目前没有到期题目，不需要额外练习。" }
+        if WeekendStreak.usesCombinedStudyWindow(on: now) {
+            return "周末两天共 \(due.count) 个待练题型，每个题型 1 道。"
+        }
         return "系统已选好 \(due.count) 个题型，每个题型 1 道。"
     }
 
     private func beginOrResume() {
         do {
             if let active { openSession(active) }
-            else if let session = try PracticeService.makeDailySession(context: context) { openSession(session) }
+            else if let session = try PracticeService.makeDailySession(context: context, day: day) { openSession(session) }
         } catch { errorMessage = error.localizedDescription }
     }
 

@@ -211,7 +211,9 @@ struct StatisticsView: View {
                 try await StudyCompletionRepository(container: persistence.container).refresh(
                     scope: StudyCompletionScope(
                         baselineWordIDs: settings.baselineCampaign.map { Set($0.selectedWordIDs) },
-                        masteredTerms: settings.masteredDictationTerms))
+                        masteredTerms: settings.masteredDictationTerms,
+                        dailyDictationLimit: WeekendStreak.usesCombinedStudyWindow(on: Date(), calendar: calendar)
+                            ? settings.dictationLimit.rawValue : nil))
                 completionError = nil
             } catch { completionError = "无法核对当天完成情况：\(error.localizedDescription)" }
         }
@@ -279,8 +281,8 @@ struct StatisticsView: View {
     }
 
     private var dueCount: Int {
-        let today = calendar.startOfDay(for: Date())
-        return states.filter { calendar.startOfDay(for: $0.nextReviewDate) <= today }.count
+        let predicate = ReviewRepository.duePredicate(now: Date(), calendar: calendar)
+        return states.filter { predicate.evaluate(with: $0) }.count
     }
 
     private var todayDictationAccuracyText: String {

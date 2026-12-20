@@ -11,6 +11,10 @@ import SimpleDu
 
 @main
 struct SimpleXueApp: App {
+    init() {
+        WeekendStreak.initializeCombinedStudyStart()
+    }
+
     var body: some Scene {
         WindowGroup {
             LearningHomeView().task {
@@ -162,12 +166,15 @@ struct LearningHomeView: View {
                             VStack(alignment: .leading, spacing: 12) {
                                 Text("全部功能").font(StudyAppearance.sectionTitle)
                                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 16)], spacing: 16) {
-                                    ForEach(orderedModules) { module in
+                                    let modules = orderedModules
+                                    ForEach(modules) { module in
+                                        let position = (modules.firstIndex(of: module) ?? 0) + 1
+                                        let count = modules.count
                                         Button { openModule(module) } label: { moduleCard(module) }
                                         .buttonStyle(.plain).accessibilityIdentifier("module.\(module.rawValue)")
                                         .accessibilityAction { openModule(module, accessibility: true) }
                                         .accessibilityHint("长按并拖动可调整顺序，也可使用向前或向后移动操作")
-                                        .accessibilityValue("第 \((orderedModules.firstIndex(of: module) ?? 0) + 1) 项，共 \(orderedModules.count) 项")
+                                        .accessibilityValue(Text("第 \(position) 项，共 \(count) 项"))
                                         .accessibilityAction(named: "向前移动") { moveModule(module, by: -1) }
                                         .accessibilityAction(named: "向后移动") { moveModule(module, by: 1) }
                                         .opacity(draggedModule == module ? 0 : 1)

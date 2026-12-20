@@ -1,5 +1,6 @@
 import CoreData
 import Foundation
+import StudyShell
 
 struct RecordedAnswer: Equatable {
     let levelBefore: Int
@@ -34,18 +35,26 @@ final class ReviewRepository {
     }
 
     func dueStates(today: Date = Date()) async throws -> [ReviewStateSnapshot] {
-        let startOfToday = calendar.startOfDay(for: today)
-        let tomorrow = calendar.date(byAdding: .day, value: 1, to: startOfToday) ?? today
+        let predicate = Self.duePredicate(now: today, calendar: calendar)
         let context = container.newBackgroundContext()
         context.undoManager = nil
 
         return try await context.perform {
             _ = try FSRSMigrationService.migrateAll(in: context, now: today)
             let request = ReviewStateEntity.fetchRequest()
-            request.predicate = NSPredicate(format: "nextReviewDate < %@", tomorrow as NSDate)
+            request.predicate = predicate
             request.relationshipKeyPathsForPrefetching = ["word"]
             return try context.fetch(request).map { try Self.snapshot($0) }
         }
+    }
+
+    static func duePredicate(now: Date, calendar: Calendar) -> NSPredicate {
+        let window = WeekendStreak.combinedStudyWindow(containing: now, calendar: calendar)
+        if WeekendStreak.usesCombinedStudyWindow(on: now, calendar: calendar) {
+            return NSPredicate(format: "nextReviewDate < %@ AND (lastReviewDate == nil OR lastReviewDate < %@)",
+                               window.end as NSDate, window.start as NSDate)
+        }
+        return NSPredicate(format: "nextReviewDate < %@", window.end as NSDate)
     }
 
     func weakStates() async throws -> [ReviewStateSnapshot] {

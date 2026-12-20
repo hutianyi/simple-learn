@@ -16,6 +16,7 @@ struct StudyRepairPlan: Codable, Equatable {
 struct StudyCompletionScope: Codable, Equatable {
     var baselineWordIDs: Set<UUID>?
     var masteredTerms: Set<String> = []
+    var dailyDictationLimit: Int? = nil
 }
 
 struct StudyCompletionDay: Codable, Equatable {

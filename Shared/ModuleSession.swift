@@ -31,6 +31,39 @@ public enum ModuleStorage {
 }
 
 public enum WeekendStreak {
+    private static let combinedStudyStartKey = "SimpleXue.combinedWeekendStudyStart"
+    private static let earliestCombinedStudyStart = "2026-12-26"
+
+    // An upgrade during a weekend leaves that entire weekend under the old rules.
+    public static func initializeCombinedStudyStart(now: Date = Date(), calendar: Calendar = .current,
+                                                    defaults: UserDefaults = .standard) {
+        guard defaults.string(forKey: combinedStudyStartKey) == nil else { return }
+        let weekday = calendar.component(.weekday, from: now)
+        let daysUntilSaturday = weekday == 7 ? 7 : 7 - weekday
+        guard let saturday = calendar.date(byAdding: .day, value: daysUntilSaturday, to: now) else { return }
+        let day = OneDayStreakRepair.dayKey(saturday, calendar: calendar)
+        defaults.set(max(day, earliestCombinedStudyStart), forKey: combinedStudyStartKey)
+    }
+
+    public static func usesCombinedStudyWindow(on date: Date, calendar: Calendar = .current,
+                                               defaults: UserDefaults = .standard) -> Bool {
+        let start = max(defaults.string(forKey: combinedStudyStartKey) ?? earliestCombinedStudyStart,
+                        earliestCombinedStudyStart)
+        return [1, 7].contains(calendar.component(.weekday, from: date))
+            && OneDayStreakRepair.dayKey(date, calendar: calendar) >= start
+    }
+
+    // Modules with spaced review use one task window for both weekend days.
+    public static func combinedStudyWindow(containing date: Date, calendar: Calendar = .current) -> DateInterval {
+        let weekday = calendar.component(.weekday, from: date)
+        let today = calendar.startOfDay(for: date)
+        let combined = usesCombinedStudyWindow(on: date, calendar: calendar)
+        let start = calendar.date(byAdding: .day, value: combined && weekday == 1 ? -1 : 0, to: today) ?? today
+        let end = calendar.date(byAdding: .day, value: combined ? 2 : 1, to: start)
+            ?? today.addingTimeInterval(86_400)
+        return DateInterval(start: start, end: end)
+    }
+
     public static func isWeekendComplete(completedKeys: Set<String>, now: Date = Date(),
                                          calendar: Calendar = .current) -> Bool {
         guard [1, 7].contains(calendar.component(.weekday, from: now)) else { return false }

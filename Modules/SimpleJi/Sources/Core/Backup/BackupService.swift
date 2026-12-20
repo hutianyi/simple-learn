@@ -199,6 +199,7 @@ enum BackupService {
         var completionKeys = Set<String>()
         for day in data.completionDays ?? [] {
             guard completionKeys.insert(day.dayKey).inserted,
+                  day.scope.dailyDictationLimit.map({ (0...50).contains($0) }) ?? true,
                   let zone = TimeZone(identifier: day.timeZoneID) else {
                 throw BackupError.invalidData("每日完成记录重复或时区无效")
             }
@@ -335,7 +336,7 @@ enum BackupService {
         for day in data.dictationDays ?? [] {
             guard dictationDayKeys.insert(day.dayKey).inserted,
                   DictationPhase(rawValue: day.phase) != nil,
-                  day.limit == 0 || [10, 20, 30, 40, 50].contains(Int(day.limit)),
+                  [0, 10, 20, 30, 40, 50, 60, 80, 100].contains(Int(day.limit)),
                   TimeZone(identifier: day.timeZoneID) != nil,
                   let items = try? JSONDecoder().decode([DictationItem].self, from: day.tasksData),
                   Set(items.map(\.wordID)).count == items.count,

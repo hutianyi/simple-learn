@@ -69,38 +69,71 @@ private func practiceFixture() throws -> (ModelContainer, ModelContext, ImportBa
 }
 
 @MainActor
-@Test func saturdayCompletionCoversSundayWithoutMovingLianReviewsAndSurvivesBackup() throws {
+@Test func priorWeekendKeepsSavedCompletionAndSundayReviewsCarryToMonday() throws {
     let (container, context, batch) = try practiceFixture()
     _ = container
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
-    let saturday = calendar.date(from: DateComponents(year: 2026, month: 11, day: 7, hour: 12))!
+    let saturday = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 19, hour: 12))!
     let group = try #require(batch.groups.first)
     group.createdAt = saturday.addingTimeInterval(-86_400)
-    let made = try PracticeService.makeDailySession(context: context, day: "2026-11-07")
-    let session = try #require(made)
+    let session = try #require(try PracticeService.makeDailySession(context: context, day: "2026-12-19"))
     session.attempts.first?.draftResult = .correct
     try PracticeService.commitMarking(session: session, context: context, now: saturday)
     try PracticeService.complete(session, context: context)
     session.createdAt = saturday
     session.completedAt = saturday
-    group.reviewState?.nextReviewDay = "2026-11-08"
+    group.reviewState?.nextReviewDay = "2026-12-20"
     try context.save()
-    #expect(try PracticeService.dueGroups(context: context, day: "2026-11-08").count == 1)
-    #expect(try PracticeService.overviewStatus(context: context, day: "2026-11-08").isComplete)
-    #expect(try PracticeService.overview(context: context, day: "2026-11-08") == "今日已完成")
-    #expect(group.reviewState?.nextReviewDay == "2026-11-08")
+    #expect(try PracticeService.dueGroups(context: context, day: "2026-12-19").isEmpty)
+    #expect(try PracticeService.overviewStatus(context: context, day: "2026-12-20").isComplete)
+    #expect(try PracticeService.dueGroups(context: context, day: "2026-12-21").count == 1)
+    #expect(group.reviewState?.nextReviewDay == "2026-12-20")
+}
+
+@MainActor
+@Test func saturdayPracticeIncludesSundayReviewsAndSurvivesBackup() throws {
+    let (container, context, batch) = try practiceFixture()
+    _ = container
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+    let saturday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 12))!
+    let group = try #require(batch.groups.first)
+    group.createdAt = saturday.addingTimeInterval(-86_400)
+    group.reviewState?.status = .scheduled
+    group.reviewState?.nextReviewDay = "2026-12-27"
+    try context.save()
+    #expect(try PracticeService.dueGroups(context: context, day: "2026-12-25").isEmpty)
+    #expect(try PracticeService.dueGroups(context: context, day: "2026-12-26").count == 1)
+    #expect(try PracticeService.dueGroups(context: context, day: "2026-12-27").count == 1)
+    let made = try PracticeService.makeDailySession(context: context, day: "2026-12-26")
+    let session = try #require(made)
+    #expect(session.attempts.count == 1)
+    session.attempts.first?.draftResult = .correct
+    try PracticeService.commitMarking(session: session, context: context, now: saturday)
+    try PracticeService.complete(session, context: context)
+    session.createdAt = saturday
+    session.completedAt = saturday
+    #expect(group.reviewState?.nextReviewDay == "2027-01-02")
+    #expect(group.reviewState?.lastCreditedDay == "2026-12-26")
+    group.reviewState?.nextReviewDay = "2026-12-28"
+    try context.save()
+    #expect(try PracticeService.dueGroups(context: context, day: "2026-12-27").isEmpty)
+    #expect(try PracticeService.overviewStatus(context: context, day: "2026-12-27").isComplete)
+    #expect(try PracticeService.overview(context: context, day: "2026-12-27") == "今日已完成")
+    #expect(group.reviewState?.nextReviewDay == "2026-12-28")
     #expect(group.reviewState?.creditedCorrectCount == 1)
-    #expect(try !PracticeService.overviewStatus(context: context, day: "2026-11-09").isComplete)
+    #expect(try !PracticeService.overviewStatus(context: context, day: "2026-12-28").isComplete)
     let restored = try ModelContainer(for: AppSchema.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
     try BackupService.restore(BackupService.validate(BackupService.exportData(context: context)), context: restored.mainContext)
-    #expect(try PracticeService.overviewStatus(context: restored.mainContext, day: "2026-11-08").isComplete)
+    #expect(try PracticeService.overviewStatus(context: restored.mainContext, day: "2026-12-27").isComplete)
     try PracticeService.deleteBatch(try #require(restored.mainContext.fetch(FetchDescriptor<ImportBatch>()).first), context: restored.mainContext)
-    #expect(try !PracticeService.overviewStatus(context: restored.mainContext, day: "2026-11-08").isComplete)
+    #expect(try !PracticeService.overviewStatus(context: restored.mainContext, day: "2026-12-27").isComplete)
+    group.reviewState?.nextReviewDay = "2026-12-27"
+    try context.save()
+    #expect(try !PracticeService.overviewStatus(context: context, day: "2026-12-27").isComplete)
     group.reviewState?.status = .pendingCorrection
     try context.save()
-    #expect(try !PracticeService.overviewStatus(context: context, day: "2026-11-08").isComplete)
-    #expect(try PracticeService.overview(context: context, day: "2026-11-08").contains("待订正"))
+    #expect(try !PracticeService.overviewStatus(context: context, day: "2026-12-27").isComplete)
+    #expect(try PracticeService.overview(context: context, day: "2026-12-27").contains("待订正"))
 }
 
 @MainActor

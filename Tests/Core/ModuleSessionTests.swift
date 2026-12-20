@@ -2,6 +2,29 @@ import XCTest
 @testable import StudyShell
 
 final class ModuleSessionTests: XCTestCase {
+    func testCombinedWeekendStartsAtNextWeekendAfterUpgrade() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        func date(_ month: Int, _ day: Int) -> Date {
+            calendar.date(from: DateComponents(year: month == 1 ? 2027 : 2026, month: month, day: day, hour: 12))!
+        }
+        let suite = "SimpleXueWeekendActivationTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        WeekendStreak.initializeCombinedStudyStart(now: date(12, 20), calendar: calendar, defaults: defaults)
+        XCTAssertFalse(WeekendStreak.usesCombinedStudyWindow(on: date(12, 19), calendar: calendar, defaults: defaults))
+        XCTAssertFalse(WeekendStreak.usesCombinedStudyWindow(on: date(12, 20), calendar: calendar, defaults: defaults))
+        XCTAssertFalse(WeekendStreak.usesCombinedStudyWindow(on: date(12, 21), calendar: calendar, defaults: defaults))
+        XCTAssertTrue(WeekendStreak.usesCombinedStudyWindow(on: date(12, 26), calendar: calendar, defaults: defaults))
+        XCTAssertTrue(WeekendStreak.usesCombinedStudyWindow(on: date(12, 27), calendar: calendar, defaults: defaults))
+        WeekendStreak.initializeCombinedStudyStart(now: date(12, 27), calendar: calendar, defaults: defaults)
+        XCTAssertTrue(WeekendStreak.usesCombinedStudyWindow(on: date(12, 27), calendar: calendar, defaults: defaults))
+        defaults.removePersistentDomain(forName: suite)
+        WeekendStreak.initializeCombinedStudyStart(now: date(12, 27), calendar: calendar, defaults: defaults)
+        XCTAssertFalse(WeekendStreak.usesCombinedStudyWindow(on: date(12, 27), calendar: calendar, defaults: defaults))
+        XCTAssertTrue(WeekendStreak.usesCombinedStudyWindow(on: date(1, 2), calendar: calendar, defaults: defaults))
+    }
+
     func testWeekendRestCreditIsLimitedToTheCurrentWeekendAcrossMonthAndDST() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!

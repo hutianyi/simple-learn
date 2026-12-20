@@ -12,6 +12,10 @@ final class StudyStreakTests: XCTestCase {
         calendar.date(from: DateComponents(year: 2026, month: 10, day: day, hour: hour))!
     }
 
+    private func newWeekendDate(_ day: Int) -> Date {
+        calendar.date(byAdding: .day, value: 84, to: date(day))!
+    }
+
     private func completed(_ day: Int) -> StudyCompletionDay {
         var result = StudyCompletionDay(dayKey: "2026-10-\(String(format: "%02d", day))",
                                         timeZoneID: calendar.timeZone.identifier)
@@ -600,24 +604,27 @@ final class StudyStreakTests: XCTestCase {
         XCTAssertTrue(try snapshot(controller, day: 3).isComplete)
     }
 
-    private func limitedOverdueFixture(overdue: Int, dueToday: Int) throws
+    private func limitedOverdueFixture(overdue: Int, dueToday: Int, dateOffset: Int = 0) throws
         -> (PersistenceController, DictationRepository, [UUID], BaselineCampaignSnapshot) {
+        func fixtureDate(_ day: Int) -> Date {
+            calendar.date(byAdding: .day, value: dateOffset, to: date(day))!
+        }
         let controller = PersistenceController(inMemory: true)
         let context = controller.container.viewContext
         var ids: [UUID] = []
         for index in 0..<(overdue + dueToday) {
-            let (word, _) = try seedWord(in: context, due: date(10), now: date(1), english: "word\(index)")
+            let (word, _) = try seedWord(in: context, due: fixtureDate(10), now: fixtureDate(1), english: "word\(index)")
             let state = DictationStateEntity(context: context)
             state.id = UUID(); state.wordID = word.id; state.word = word
             state.englishVersion = word.english; state.totalFormal = 1
-            state.initialCopyStartedAt = date(1); state.initialCopyCompletedAt = date(1)
+            state.initialCopyStartedAt = fixtureDate(1); state.initialCopyCompletedAt = fixtureDate(1)
             state.initialCopyCount = 3
-            state.nextReviewDate = date(index < overdue ? 2 : 3).addingTimeInterval(Double(index))
+            state.nextReviewDate = fixtureDate(index < overdue ? 2 : 3).addingTimeInterval(Double(index))
             state.fsrsCardData = try SRSScheduler.encodeCard(SRSScheduler.emptyCard(due: state.nextReviewDate!))
             ids.append(word.id)
         }
         try context.save()
-        let campaign = BaselineCampaignSnapshot(selectedWordIDs: [], activatedAt: date(1))
+        let campaign = BaselineCampaignSnapshot(selectedWordIDs: [], activatedAt: fixtureDate(1))
         return (controller, DictationRepository(container: controller.container, calendar: calendar), ids, campaign)
     }
 
@@ -645,10 +652,10 @@ final class StudyStreakTests: XCTestCase {
         return (controller, repository, offer)
     }
 
-    private func snapshot(_ controller: PersistenceController, day: Int) throws -> StudyCompletionDay {
+    private func snapshot(_ controller: PersistenceController, day: Int, dateOffset: Int = 0) throws -> StudyCompletionDay {
         let context = controller.container.viewContext
         context.refreshAllObjects()
-        let key = DictationEligibility.dayKey(for: date(day), calendar: calendar)
+        let key = DictationEligibility.dayKey(for: calendar.date(byAdding: .day, value: dateOffset, to: date(day))!, calendar: calendar)
         let entity = try XCTUnwrap(try context.fetch(StudyCompletionDayEntity.fetchRequest()).first { $0.dayKey == key })
         return try JSONDecoder().decode(StudyCompletionDay.self, from: entity.snapshotData)
     }
@@ -885,6 +892,124 @@ final class StudyStreakTests: XCTestCase {
         context.delete(saturday)
         try context.save()
         XCTAssertFalse(try StudyCompletionRepository.isWeekendComplete(in: context, now: date(4), calendar: calendar))
+    }
+
+    func testWeekendCardQueueIncludesSundayAndExcludesMondayAndAlreadyReviewedCards() async throws {
+        let controller = PersistenceController(inMemory: true)
+        let context = controller.container.viewContext
+        let (_, saturday) = try seedWord(in: context, due: newWeekendDate(3), now: newWeekendDate(1), english: "saturday")
+        let (_, sunday) = try seedWord(in: context, due: newWeekendDate(4), now: newWeekendDate(1), english: "sunday")
+        let (_, monday) = try seedWord(in: context, due: newWeekendDate(5), now: newWeekendDate(1), english: "monday")
+        for card in saturday + sunday + monday {
+            card.fsrsMigrationVersion = SRSScheduler.migrationVersion
+            card.fsrsCardData = try SRSScheduler.encodeCard(SRSScheduler.emptyCard(due: card.nextReviewDate))
+        }
+        try context.save()
+        let repository = ReviewRepository(container: controller.container, calendar: calendar)
+        let due = try await repository.dueStates(today: newWeekendDate(3))
+        XCTAssertEqual(Set(due.map(\.id)), Set((saturday + sunday).map(\.id)))
+        let queue = ReviewQueueBuilder.buildBaseQueue(from: due, sessionLimit: nil, today: newWeekendDate(3), calendar: calendar)
+        XCTAssertEqual(queue.count, 4)
+        let session = try await repository.startSession(mode: .scheduled, baseTaskCount: queue.count, startedAt: newWeekendDate(3))
+        for task in queue {
+            _ = try await repository.recordAnswer(stateID: task.state.id, sessionID: session,
+                mode: .scheduled, answer: .known, isSameSessionRetry: false, reviewedAt: newWeekendDate(3))
+        }
+        try await repository.finishSession(id: session, completed: true, finishedAt: newWeekendDate(3))
+        let nextDay = try await repository.dueStates(today: newWeekendDate(4))
+        XCTAssertTrue(nextDay.isEmpty)
+        let mondayQueue = try await repository.dueStates(today: newWeekendDate(5))
+        XCTAssertTrue(Set(monday.map(\.id)).isSubset(of: Set(mondayQueue.map(\.id))))
+        XCTAssertTrue(try snapshot(controller, day: 3, dateOffset: 84).cardsComplete)
+        XCTAssertEqual(try snapshot(controller, day: 3, dateOffset: 84).answeredCardIDs, Set((saturday + sunday).map(\.id)))
+    }
+
+    func testCurrentWeekendStillUsesOldAllowanceAndLeavesSundayTasksForMonday() async throws {
+        let (controller, repository, ids, campaign) = try limitedOverdueFixture(overdue: 0, dueToday: 25, dateOffset: 77)
+        let context = controller.container.viewContext
+        let saturday = calendar.date(byAdding: .day, value: -7, to: newWeekendDate(3))!
+        let sunday = calendar.date(byAdding: .day, value: 1, to: saturday)!
+        let monday = calendar.date(byAdding: .day, value: 2, to: saturday)!
+        for state in try context.fetch(DictationStateEntity.fetchRequest()) where ids.suffix(5).contains(state.wordID) {
+            state.nextReviewDate = sunday
+        }
+        try context.save()
+        let queue = try await repository.loadOrCreateDay(limit: 20, campaign: campaign, now: saturday)
+        XCTAssertEqual(queue.limit, 20)
+        XCTAssertEqual(Set(queue.items.map(\.wordID)), Set(ids.prefix(20)))
+        for item in queue.items {
+            _ = try await repository.submitFormal(dayID: queue.id, wordID: item.wordID, recognized: item.english, now: saturday)
+        }
+        XCTAssertTrue(try StudyCompletionRepository.isWeekendComplete(in: context, now: sunday, calendar: calendar))
+        let mondayQueue = try await repository.loadOrCreateDay(limit: 20, campaign: campaign, now: monday)
+        XCTAssertTrue(Set(ids.suffix(5)).isSubset(of: Set(mondayQueue.items.map(\.wordID))))
+        XCTAssertEqual(mondayQueue.limit, 20)
+    }
+
+    func testWeekendDictationSharesDoubleAllowanceAcrossSaturdayAndSunday() async throws {
+        let (controller, repository, ids, campaign) = try limitedOverdueFixture(overdue: 0, dueToday: 45, dateOffset: 84)
+        let context = controller.container.viewContext
+        let states = try context.fetch(DictationStateEntity.fetchRequest())
+        for (index, id) in ids.enumerated() where index >= 20 {
+            let state = try XCTUnwrap(states.first { $0.wordID == id })
+            state.nextReviewDate = newWeekendDate(index == 44 ? 5 : 4)
+        }
+        try context.save()
+        let saturday = try await repository.loadOrCreateDay(limit: 20, campaign: campaign, now: newWeekendDate(3))
+        XCTAssertEqual(saturday.limit, 40)
+        XCTAssertEqual(saturday.items.count, 40)
+        XCTAssertEqual(Set(saturday.items.prefix(20).map(\.wordID)), Set(ids.prefix(20)))
+        XCTAssertFalse(saturday.items.contains { $0.wordID == ids[44] })
+        for item in saturday.items.prefix(10) {
+            _ = try await repository.submitFormal(dayID: saturday.id, wordID: item.wordID,
+                recognized: item.english, now: newWeekendDate(3))
+        }
+        let sunday = try await repository.loadOrCreateDay(limit: 20, campaign: campaign, now: newWeekendDate(4))
+        XCTAssertEqual(sunday.items.count, 30)
+        XCTAssertTrue(Set(sunday.items.map(\.wordID)).isDisjoint(with: saturday.items.prefix(10).map(\.wordID)))
+        for item in sunday.items {
+            _ = try await repository.submitFormal(dayID: sunday.id, wordID: item.wordID,
+                recognized: item.english, now: newWeekendDate(4))
+        }
+        XCTAssertTrue(try snapshot(controller, day: 4, dateOffset: 84).isComplete)
+        let monday = try await repository.loadOrCreateDay(limit: 20, campaign: campaign, now: newWeekendDate(5))
+        XCTAssertEqual(monday.limit, 20)
+        let completedIDs = Set(saturday.items.prefix(10).map(\.wordID)).union(sunday.items.map(\.wordID))
+        let deferred = Set(ids).subtracting(completedIDs)
+        XCTAssertEqual(deferred.count, 5)
+        XCTAssertTrue(deferred.isSubset(of: Set(monday.items.map(\.wordID))))
+    }
+
+    func testWeekendBaselineCanFinishOnEitherDayAndBackupPreservesDoubleLimit() async throws {
+        for studyDay in [3, 4] {
+            let controller = PersistenceController(inMemory: true)
+            let context = controller.container.viewContext
+            var ids: [UUID] = []
+            for index in 0..<60 {
+                let (word, _) = try seedWord(in: context, due: newWeekendDate(10), now: newWeekendDate(1), english: "old\(index)")
+                ids.append(word.id)
+            }
+            let campaign = BaselineCampaignSnapshot(selectedWordIDs: ids, activatedAt: newWeekendDate(1))
+            let repository = DictationRepository(container: controller.container, calendar: calendar)
+            let queue = try await repository.loadOrCreateDay(limit: 0, campaign: campaign, now: newWeekendDate(studyDay))
+            XCTAssertEqual(queue.limit, 100)
+            XCTAssertEqual(queue.items.count, 60)
+            for item in queue.items {
+                _ = try await repository.submitFormal(dayID: queue.id, wordID: item.wordID,
+                    recognized: item.english, now: newWeekendDate(studyDay))
+            }
+            XCTAssertTrue(try StudyCompletionRepository.isWeekendComplete(in: context, now: newWeekendDate(4), calendar: calendar))
+            XCTAssertFalse(try StudyCompletionRepository.isWeekendComplete(in: context, now: newWeekendDate(5), calendar: calendar))
+            let settings = BackupSettings(sessionLimit: 30, englishVoiceIdentifier: nil, chineseVoiceIdentifier: nil,
+                englishSpeechRate: 0.46, chineseSpeechRate: 0.46, autoSpeakFront: true, autoSpeakBack: true,
+                hapticsEnabled: true, extraPracticeScope: "weakest20", dictationLimit: 0)
+            let envelope = try await BackupService.makeEnvelope(container: controller.container, settings: settings, appVersion: "test")
+            let decoded = try BackupService.decodeAndValidate(BackupService.encode(envelope))
+            XCTAssertEqual(decoded.data.dictationDays?.first?.limit, 100)
+            XCTAssertTrue(decoded.data.dictationEvents?.allSatisfy {
+                calendar.isDate($0.submittedAt, inSameDayAs: newWeekendDate(studyDay))
+            } == true)
+        }
     }
 
     func testWeekendOverviewReportsCorruptCompletionInsteadOfGrantingRest() throws {

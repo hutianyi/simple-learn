@@ -110,7 +110,9 @@ struct RootView: View {
                 try await StudyCompletionRepository(container: persistence.container).refresh(
                     scope: StudyCompletionScope(
                         baselineWordIDs: settings.baselineCampaign.map { Set($0.selectedWordIDs) },
-                        masteredTerms: settings.masteredDictationTerms))
+                        masteredTerms: settings.masteredDictationTerms,
+                        dailyDictationLimit: WeekendStreak.usesCombinedStudyWindow(on: homeDate)
+                            ? settings.dictationLimit.rawValue : nil))
                 repairOffer = try await StudyRepairRepository(container: persistence.container).prepare()
             } catch {
                 baselineErrorMessage = error.localizedDescription

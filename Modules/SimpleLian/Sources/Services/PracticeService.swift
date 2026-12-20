@@ -17,9 +17,15 @@ enum PracticeService {
         return dailyGroups(in: groups, day: day)
     }
 
-    static func isDue(_ group: ProblemGroup, day: String) -> Bool {
+    static func isDue(_ group: ProblemGroup, day: String, calendar: Calendar = .current) -> Bool {
         guard !group.isArchived, let state = group.reviewState else { return false }
-        return state.status == .new || (state.status == .scheduled && (state.nextReviewDay ?? day) <= day)
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        let date = parts.count == 3 ? calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12)) : nil
+        let deadline = date.map {
+            DayKey.make(from: WeekendStreak.combinedStudyWindow(containing: $0, calendar: calendar).end, calendar: calendar)
+        } ?? DayKey.adding(days: 1, to: day, calendar: calendar)
+        return state.status == .new || (state.status == .scheduled
+            && (deadline.map { (state.nextReviewDay ?? day) < $0 } ?? false))
     }
 
     static func hasUsableQuestion(_ group: ProblemGroup) -> Bool {
@@ -63,10 +69,9 @@ enum PracticeService {
                   !session.attempts.isEmpty, session.attempts.allSatisfy({ $0.result != nil }) else { return false }
             let completedDay = DayKey.make(from: finished, calendar: calendar)
             guard completedDay >= (saturday ?? day), completedDay <= day else { return false }
-            // Preserve the completed weekend without changing review dates or
-            // counting unfinished practice and corrections as completed.
+            // A Saturday completion must include groups already scheduled for Sunday.
             return groups.filter { !$0.isArchived && DayKey.make(from: $0.createdAt, calendar: calendar) <= completedDay }.allSatisfy {
-                !isDue($0, day: completedDay) && ![.pendingCorrection, .needsExplanation].contains($0.reviewState?.status)
+                !isDue($0, day: completedDay, calendar: calendar) && ![.pendingCorrection, .needsExplanation].contains($0.reviewState?.status)
             }
         }
     }

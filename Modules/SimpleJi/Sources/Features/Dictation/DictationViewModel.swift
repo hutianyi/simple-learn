@@ -33,6 +33,7 @@ final class DictationViewModel: ObservableObject {
 
     private let repository: DictationRepository
     private let settings: SettingsStore
+    private var loadedLimit: DictationLimitOption?
     private let repairDayID: UUID?
     private let isRepairFlow: Bool
     private var feedbackTask: Task<Void, Never>?
@@ -127,7 +128,7 @@ final class DictationViewModel: ObservableObject {
             isLoading = false
             return
         }
-        guard day == nil || day?.limit != settings.dictationLimit.rawValue else { return }
+        guard day == nil || loadedLimit != settings.dictationLimit else { return }
         guard !isBusy else { return }
         isLoading = true
         do {
@@ -136,10 +137,12 @@ final class DictationViewModel: ObservableObject {
                     masteredTerms: settings.masteredDictationTerms
                 )
             }
+            let limit = settings.dictationLimit
             day = try await repository.loadOrCreateDay(
-                limit: settings.dictationLimit.rawValue, campaign: settings.baselineCampaign,
+                limit: limit.rawValue, campaign: settings.baselineCampaign,
                 masteredTerms: settings.masteredDictationTerms
             )
+            loadedLimit = limit
             await refreshBaselineProgress()
             if let deadline = activeItem?.keyboardDeadline, deadline <= Date() {
                 _ = await finishVerification(text: "", viaKeyboard: true, reason: .timeout)

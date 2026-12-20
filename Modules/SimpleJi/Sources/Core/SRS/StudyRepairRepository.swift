@@ -9,7 +9,7 @@ struct StudyRepairOffer: Identifiable {
     var id: String { todayKey }
 
     var message: String {
-        return "你之前已经连续完成了 \(plan.previousStreak) 天！\n上次漏做了一天，要把连续记录接回来吗？\n今天待复习卡片 \(normalCardCount) 张，默写按设置的每日上限安排，积欠优先，错词照常订正。选择补上不会额外增加学习量。\n完成今天的任务并清完以前积欠的默写，才能补上漏做那天的打卡。主动结束或过了今天，这次机会就结束。"
+        return "你之前已经连续完成了 \(plan.previousStreak) 天！\n上次漏做了一天，要把连续记录接回来吗？\n今天待复习卡片 \(normalCardCount) 张，默写按当前学习额度安排，积欠优先，错词照常订正。选择补上不会额外增加学习量。\n完成今天的任务并清完以前积欠的默写，才能补上漏做那天的打卡。主动结束或过了今天，这次机会就结束。"
     }
 }
 
@@ -33,7 +33,7 @@ final class StudyRepairRepository {
 
     func prepare(now: Date = Date()) async throws -> StudyRepairOffer? {
         guard !FreeDayStore.isUsedToday(now: now) else { return nil }
-        let states = try await ReviewRepository(container: container, calendar: calendar).allStates()
+        let due = try await ReviewRepository(container: container, calendar: calendar).dueStates(today: now)
         let context = container.newBackgroundContext()
         let calendar = self.calendar
         return try await context.perform {
@@ -50,7 +50,6 @@ final class StudyRepairRepository {
             let handled = Set(records.compactMap { $0.repair?.yesterdayKey })
             guard let offer = OneDayStreakRepair.offer(completedKeys: history, handledKeys: handled,
                 now: now, calendar: calendar) else { return nil }
-            let due = states.filter { $0.nextReviewDate < DictationEligibility.nextDay(after: now, calendar: calendar) }
             let plan = StudyRepairPlan(yesterdayKey: offer.yesterdayKey, previousStreak: offer.previousStreak,
                 extraCardIDs: [], cardsComplete: true,
                 dictationComplete: true, status: .accepted)
@@ -96,11 +95,19 @@ final class StudyRepairRepository {
         let calendar = self.calendar
         return try await context.perform {
             let request = DictationDayEntity.fetchRequest()
+            let key = DictationEligibility.dayKey(for: now, calendar: calendar)
+            let window = WeekendStreak.combinedStudyWindow(containing: now, calendar: calendar)
+            let firstKey = DictationEligibility.dayKey(for: window.start, calendar: calendar)
             request.predicate = NSPredicate(format: "dayKey == %@",
-                DictationEligibility.dayKey(for: now, calendar: calendar))
+                key)
             guard let day = try context.fetch(request).first, day.limit > 0 else { return false }
             let items = try JSONDecoder().decode([DictationItem].self, from: day.tasksData)
-            return items.count >= Int(day.limit)
+            let previousRequest = DictationDayEntity.fetchRequest()
+            previousRequest.predicate = NSPredicate(format: "dayKey >= %@ AND dayKey < %@", firstKey, key)
+            let priorCount = try context.fetch(previousRequest).filter { !$0.dayKey.hasSuffix("#repair") }
+                .flatMap { try JSONDecoder().decode([DictationItem].self, from: $0.tasksData) }
+                .filter { $0.formalResult != nil }.count
+            return items.count + priorCount >= Int(day.limit)
                 && StudyStreak.dictationFinished(phase: day.phase, items: items)
         }
     }

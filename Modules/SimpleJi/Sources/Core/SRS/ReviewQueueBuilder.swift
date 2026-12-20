@@ -1,4 +1,5 @@
 import Foundation
+import StudyShell
 
 enum ReviewQueueBuilder {
     static let preferredOppositeDirectionGap = 5
@@ -11,8 +12,9 @@ enum ReviewQueueBuilder {
         calendar: Calendar = .current
     ) -> [ReviewTask] {
         let startOfToday = calendar.startOfDay(for: today)
+        let deadline = WeekendStreak.combinedStudyWindow(containing: today, calendar: calendar).end
         let ranked = states
-            .filter { calendar.startOfDay(for: $0.nextReviewDate) <= startOfToday }
+            .filter { $0.nextReviewDate < deadline }
             .sorted { lhs, rhs in
                 compare(lhs, rhs, today: startOfToday, calendar: calendar)
             }

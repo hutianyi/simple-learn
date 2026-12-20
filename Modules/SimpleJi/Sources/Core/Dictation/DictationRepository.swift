@@ -1,5 +1,6 @@
 import CoreData
 import Foundation
+import StudyShell
 
 final class DictationRepository {
     enum DictationError: LocalizedError {
@@ -231,13 +232,17 @@ final class DictationRepository {
         }
     }
 
-    private static func prepareDay(in context: NSManagedObjectContext, limit: Int,
+    private static func prepareDay(in context: NSManagedObjectContext, limit dailyLimit: Int,
                                    campaign: BaselineCampaignSnapshot?, masteredTerms: Set<String>,
                                    now: Date, calendar: Calendar, persist: Bool) throws -> DictationDay {
-        let baselineDailyLimit = Self.baselineDailyLimit
+        let window = WeekendStreak.combinedStudyWindow(containing: now, calendar: calendar)
+        let windowKey = DictationEligibility.dayKey(for: window.start, calendar: calendar)
+        let dayCount = WeekendStreak.usesCombinedStudyWindow(on: now, calendar: calendar) ? 2 : 1
+        let limit = dailyLimit * dayCount
+        let baselineDailyLimit = Self.baselineDailyLimit * dayCount
         try StudyCompletionRepository.refresh(in: context, now: now, calendar: calendar,
             scope: StudyCompletionScope(baselineWordIDs: campaign.map { Set($0.selectedWordIDs) },
-                masteredTerms: masteredTerms))
+                masteredTerms: masteredTerms, dailyDictationLimit: dayCount == 2 ? dailyLimit : nil))
         if persist && context.hasChanges { try context.save() }
         let today = DictationEligibility.dayKey(for: now, calendar: calendar)
         let allDays = try context.fetch(DictationDayEntity.fetchRequest())
@@ -306,8 +311,13 @@ final class DictationRepository {
             }
         let baselineLimit = limit == 0 ? baselineDailyLimit : min(limit, baselineDailyLimit)
         let dayLimit = baselinePending.isEmpty ? limit : baselineLimit
+        // Any formal answers already saved on Saturday consume the shared weekend allowance.
+        let priorItems = try allDays.filter { $0.dayKey >= windowKey && $0.dayKey < today }
+            .flatMap { try Self.snapshot($0).items.filter { $0.formalResult != nil } }
+        let priorNewCount = priorItems.filter { $0.isNewWord == true }.count
+        let availableSlots = limit == 0 ? Int.max : max(0, limit - priorItems.count)
+        let baselineSlots = max(0, baselineLimit - priorItems.count)
 
-        let tomorrow = DictationEligibility.nextDay(after: now, calendar: calendar)
         let candidates = words.compactMap { word -> (word: WordEntity, due: Date, priority: Int, isNew: Bool)? in
             guard !baselinePending.contains(word.id),
                   !masteredTerms.contains(EnglishNormalizer.normalize(word.english)) else { return nil }
@@ -318,9 +328,9 @@ final class DictationRepository {
                   state.englishVersion == DictationAnswerMatcher.normalize(word.english),
                   (state.initialCopyCompletedAt != nil || state.totalFormal > 0),
                   let due = state.nextReviewDate,
-                  due < tomorrow,
+                  due < window.end,
                   (state.formalNotBefore ?? .distantPast) <= now,
-                  state.lastFormalDay != today else { return nil }
+                  (state.lastFormalDay.map { $0 < windowKey || $0 > today } ?? true) else { return nil }
             let priority = due < calendar.startOfDay(for: now) ? 0 : (state.totalFormal == 0 ? 2 : 1)
             return (word, due, priority, false)
         }.sorted {
@@ -336,7 +346,7 @@ final class DictationRepository {
             try JSONDecoder().decode(StudyCompletionDay.self, from: $0.snapshotData).isComplete
         } ?? false
         let newItems: (Set<UUID>, Int, Int) -> [DictationItem] = { existingIDs, slots, alreadyStarted in
-            var newSlots = max(0, DictationEligibility.dailyNewWordLimit - alreadyStarted)
+            var newSlots = max(0, DictationEligibility.dailyNewWordLimit * dayCount - priorNewCount - alreadyStarted)
             return Array(candidates.filter { candidate in
                 guard !existingIDs.contains(candidate.word.id) else { return false }
                 if candidate.isNew {
@@ -360,7 +370,7 @@ final class DictationRepository {
             if !baselinePending.isEmpty || day.items.contains(where: \.belongsToBaseline) {
                 guard day.limit != baselineLimit || (day.phase == .complete && !baselinePending.isEmpty) else { return day }
                 day.limit = baselineLimit
-                var slots = max(0, baselineLimit - day.items.filter(hasProgress).count)
+                var slots = max(0, baselineSlots - day.items.filter(hasProgress).count)
                 day.items = day.items.filter { item in
                     if hasProgress(item) { return true }
                     guard slots > 0 else { return false }
@@ -389,7 +399,7 @@ final class DictationRepository {
             day.limit = limit
             let alreadyStarted = day.items.filter { $0.isNewWord == true }.count
             // Keep results and any question already attempted; only postpone untouched words.
-            var slots = limit == 0 ? Int.max : max(0, limit - day.items.filter(hasProgress).count)
+            var slots = limit == 0 ? Int.max : max(0, availableSlots - day.items.filter(hasProgress).count)
             day.items = day.items.filter { item in
                 if hasProgress(item) { return true }
                 guard slots > 0 else { return false }
@@ -413,10 +423,10 @@ final class DictationRepository {
             campaign: campaign, wordsByID: wordsByID,
             completed: completedBaseline,
             excluding: [], masteredTerms: masteredTerms,
-            limit: baselinePending.isEmpty ? 0 : dayLimit
+            limit: baselinePending.isEmpty ? 0 : baselineSlots
         )
         let regularSlots = baselinePending.isEmpty && !completedToday
-            ? (limit == 0 ? Int.max : limit) : 0
+            ? availableSlots : 0
         items.append(contentsOf: newItems([], regularSlots, 0))
         let day = DictationDay(
             id: UUID(), dayKey: today, timeZoneID: calendar.timeZone.identifier,

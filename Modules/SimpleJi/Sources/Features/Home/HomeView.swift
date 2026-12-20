@@ -18,12 +18,9 @@ struct HomeView: View {
         self.settings = settings
         self.calendar = calendar
         self.now = now
-        let start = calendar.startOfDay(for: now)
-        let tomorrow = calendar.date(byAdding: .day, value: 1, to: start) ?? now
-
         let dueRequest = ReviewStateEntity.fetchRequest()
         dueRequest.sortDescriptors = []
-        dueRequest.predicate = NSPredicate(format: "nextReviewDate < %@", tomorrow as NSDate)
+        dueRequest.predicate = ReviewRepository.duePredicate(now: now, calendar: calendar)
         _dueStates = FetchRequest(fetchRequest: dueRequest, animation: .default)
         let wordRequest = WordEntity.fetchRequest()
         wordRequest.sortDescriptors = [NSSortDescriptor(keyPath: \WordEntity.createdAt, ascending: true)]
@@ -38,6 +35,7 @@ struct HomeView: View {
     var body: some View {
         let weekend = weekendStatus
         let complete = todayIsComplete
+        let isWeekend = WeekendStreak.usesCombinedStudyWindow(on: now, calendar: calendar)
         ZStack {
             AppPalette.background.ignoresSafeArea()
 
@@ -45,7 +43,7 @@ struct HomeView: View {
                 Spacer(minLength: 30)
 
                 if !complete {
-                    Text("今天的单词学习")
+                    Text(isWeekend ? "周末的单词学习" : "今天的单词学习")
                         .font(StudyAppearance.title)
                         .foregroundStyle(AppPalette.textPrimary)
                 }
@@ -66,7 +64,7 @@ struct HomeView: View {
                         .font(.title2.bold()).foregroundStyle(AppPalette.accent)
                 } else {
                     VStack(spacing: 8) {
-                        Text("今天待复习卡片")
+                        Text(isWeekend ? "周末待复习卡片" : "今天待复习卡片")
                             .font(.title3.weight(.medium))
                             .foregroundStyle(AppPalette.textSecondary)
                         Text("\(dueStates.count) 张")
