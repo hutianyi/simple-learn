@@ -35,14 +35,14 @@ final class ReviewRepository {
     }
 
     func dueStates(today: Date = Date()) async throws -> [ReviewStateSnapshot] {
-        let predicate = Self.duePredicate(now: today, calendar: calendar)
+        let calendar = self.calendar
         let context = container.newBackgroundContext()
         context.undoManager = nil
 
         return try await context.perform {
             _ = try FSRSMigrationService.migrateAll(in: context, now: today)
             let request = ReviewStateEntity.fetchRequest()
-            request.predicate = predicate
+            request.predicate = Self.duePredicate(now: today, calendar: calendar)
             request.relationshipKeyPathsForPrefetching = ["word"]
             return try context.fetch(request).map { try Self.snapshot($0) }
         }
