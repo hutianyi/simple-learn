@@ -19,9 +19,11 @@ The older recitation module (简单背) is hidden from the home screen. Its data
 
 Weekend review: beginning with the first full weekend after the upgrade (December 26, 2026 or later), vocabulary and wrong-answer review combine Saturday and Sunday tasks into one shared workload. Mental arithmetic remains 40 questions per weekend. Existing completion records are preserved.
 
+Version 3.0.10 fixes a conflict that could interrupt the vocabulary module’s daily-completion celebration sound.
+
 ## Build and run on iPad
 
-The [v3.0.9 iPad release (build 73)](https://github.com/hutianyi/simple-learn/releases/tag/v3.0.9) provides source. Use a Mac with **Xcode 27+** and an **iPad running iPadOS 27+**. Handwriting needs a compatible Apple Pencil and a physical iPad.
+The [v3.0.10 iPad release (build 74)](https://github.com/hutianyi/simple-learn/releases/tag/v3.0.10) provides source. Use a Mac with **Xcode 27+** and an **iPad running iPadOS 27+**. Handwriting needs a compatible Apple Pencil and a physical iPad.
 
 1. Clone the repository or download the source. Open [SimpleXue.xcodeproj](SimpleXue.xcodeproj/) and choose the **SimpleXue** scheme. The checked-in project opens without XcodeGen.
 2. Under **Signing & Capabilities**, assign your development team to the app and any targets that require it. Use your own unique bundle identifiers for local installation and keep them consistent across upgrades.

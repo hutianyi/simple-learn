@@ -10,6 +10,7 @@ extension Notification.Name {
 private final class CelebrationSound: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var player: AVAudioPlayer?
     private var owner: String?
+    private let playbackClient = UUID()
     private var generation = UUID()
 
     func play(owner: String) async {
@@ -18,7 +19,7 @@ private final class CelebrationSound: NSObject, ObservableObject, AVAudioPlayerD
         do {
             let sound = try AVAudioPlayer(data: Self.chimeData())
             self.owner = owner
-            guard try await AudioPlaybackCoordinator.shared.activate(owner: owner, duckOthers: true),
+            guard try await AudioPlaybackCoordinator.shared.activate(owner: owner, duckOthers: true, client: playbackClient),
                   generation == request else {
                 if generation == request { stop() }
                 return
@@ -40,7 +41,7 @@ private final class CelebrationSound: NSObject, ObservableObject, AVAudioPlayerD
         generation = UUID()
         player?.stop()
         player = nil
-        if let owner { AudioPlaybackCoordinator.shared.release(owner: owner) }
+        if let owner { AudioPlaybackCoordinator.shared.release(owner: owner, client: playbackClient) }
         owner = nil
     }
 
@@ -142,8 +143,9 @@ public final class AudioPlaybackCoordinator {
         if value == nil { queueRelease(expectedOwner: nil) }
     }
 
-    public func activate(owner: String, duckOthers: Bool = false, configuration: Configuration = .playback) async throws -> Bool {
-        guard owns(owner) else { return false }
+    public func activate(owner: String, duckOthers: Bool = false, configuration: Configuration = .playback,
+                         client: UUID? = nil) async throws -> Bool {
+        guard ownership.claimPlayback(owner: owner, client: client) else { return false }
         serial &+= 1
         let expectedSerial = serial
         let revision = ownership.revision
@@ -166,8 +168,9 @@ public final class AudioPlaybackCoordinator {
         return try await task.value
     }
 
-    @discardableResult public func release(owner: String) -> Task<Void, Never>? {
-        guard owns(owner) else { return nil }
+    @discardableResult public func release(owner: String, client: UUID? = nil) -> Task<Void, Never>? {
+        // A disappearing speech view must not deactivate the next player's audio session.
+        guard ownership.releasePlayback(owner: owner, client: client) else { return nil }
         return queueRelease(expectedOwner: owner)
     }
 

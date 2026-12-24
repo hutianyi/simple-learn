@@ -19,6 +19,7 @@ final class SpeechService: NSObject, ObservableObject {
     }
 
     private var synthesizer = AVSpeechSynthesizer()
+    private let playbackClient = UUID()
     private var activeUtterance: AVSpeechUtterance?
     private var pendingRequest: Request?
     private var remainingRepetitions = 0
@@ -84,7 +85,7 @@ final class SpeechService: NSObject, ObservableObject {
 
     func stop() {
         stop(clearPending: true)
-        if activationOverride == nil { AudioPlaybackCoordinator.shared.release(owner: "ji") }
+        if activationOverride == nil { AudioPlaybackCoordinator.shared.release(owner: "ji", client: playbackClient) }
     }
 
     private func stop(clearPending: Bool) {
@@ -186,7 +187,7 @@ final class SpeechService: NSObject, ObservableObject {
     }
 
     private func configureAudioSession() async throws -> Bool {
-        try await AudioPlaybackCoordinator.shared.activate(owner: "ji", duckOthers: true)
+        try await AudioPlaybackCoordinator.shared.activate(owner: "ji", duckOthers: true, client: playbackClient)
     }
 
     private func reportActivationFailure(_ message: String) {
