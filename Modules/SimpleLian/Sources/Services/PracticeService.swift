@@ -19,13 +19,39 @@ enum PracticeService {
 
     static func isDue(_ group: ProblemGroup, day: String, calendar: Calendar = .current) -> Bool {
         guard !group.isArchived, let state = group.reviewState else { return false }
+        guard state.status == .new || state.status == .scheduled else { return false }
         let parts = day.split(separator: "-").compactMap { Int($0) }
         let date = parts.count == 3 ? calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12)) : nil
         let deadline = date.map {
             DayKey.make(from: WeekendStreak.combinedStudyWindow(containing: $0, calendar: calendar).end, calendar: calendar)
         } ?? DayKey.adding(days: 1, to: day, calendar: calendar)
-        return state.status == .new || (state.status == .scheduled
-            && (deadline.map { (state.nextReviewDay ?? day) < $0 } ?? false))
+        guard let deadline else { return state.status == .new }
+        return (state.nextReviewDay ?? day) < deadline
+    }
+
+    static func shouldDeferNewImports(context: ModelContext, now: Date = .now,
+                                      calendar: Calendar = .current,
+                                      freeDayUsed: Bool? = nil) throws -> Bool {
+        if freeDayUsed ?? FreeDayStore.isUsedToday(now: now) { return true }
+        let day = DayKey.make(from: now, calendar: calendar)
+        let groups = try context.fetch(FetchDescriptor<ProblemGroup>())
+        let sessions = try context.fetch(FetchDescriptor<PracticeSession>())
+        if isWeekendComplete(groups: groups, sessions: sessions, day: day, calendar: calendar) {
+            return true
+        }
+        guard !sessions.contains(where: { $0.completedAt == nil && (!$0.attempts.isEmpty || !$0.groupProgress.isEmpty) }) else {
+            return false
+        }
+        let completedToday = sessions.contains { session in
+            guard session.phase == .completed, let finished = session.completedAt,
+                  !session.attempts.isEmpty, session.attempts.allSatisfy({ $0.result != nil }) else { return false }
+            return DayKey.make(from: finished, calendar: calendar) == day
+        }
+        guard completedToday else { return false }
+        return groups.filter { !$0.isArchived }.allSatisfy {
+            !isDue($0, day: day, calendar: calendar)
+                && ![.pendingCorrection, .needsExplanation].contains($0.reviewState?.status)
+        }
     }
 
     static func hasUsableQuestion(_ group: ProblemGroup) -> Bool {

@@ -25,13 +25,13 @@ import Testing
 }
 
 @MainActor
-private func practiceFixture() throws -> (ModelContainer, ModelContext, ImportBatch) {
+private func practiceFixture(now: Date = .now) throws -> (ModelContainer, ModelContext, ImportBatch) {
     let container = try ModelContainer(for: AppSchema.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
     let context = ModelContext(container)
     let json = """
     {"schema_version":1,"batch_title":"回归题库","groups":[{"group_id":"g1","title":"加法","original":{"question_id":"o1","prompt_markdown":"1+1=?","answer_markdown":"2","explanation_markdown":"相加"},"variants":[{"question_id":"n1","variant_kind":"near","prompt_markdown":"2+2=?","answer_markdown":"4","explanation_markdown":"相加"}]}]}
     """
-    try ImportService.commit(ImportService.preview(text: json, context: context), context: context)
+    try ImportService.commit(ImportService.preview(text: json, context: context), context: context, now: now, freeDayUsed: false)
     return (container, context, try #require(context.fetch(FetchDescriptor<ImportBatch>()).first))
 }
 
@@ -70,9 +70,9 @@ private func practiceFixture() throws -> (ModelContainer, ModelContext, ImportBa
 
 @MainActor
 @Test func priorWeekendKeepsSavedCompletionAndSundayReviewsCarryToMonday() throws {
-    let (container, context, batch) = try practiceFixture()
-    _ = container
     let saturday = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 19, hour: 12))!
+    let (container, context, batch) = try practiceFixture(now: saturday)
+    _ = container
     let group = try #require(batch.groups.first)
     group.createdAt = saturday.addingTimeInterval(-86_400)
     let session = try #require(try PracticeService.makeDailySession(context: context, day: "2026-12-19"))
@@ -138,7 +138,8 @@ private func practiceFixture() throws -> (ModelContainer, ModelContext, ImportBa
 
 @MainActor
 @Test func unfinishedOrPreviousWeekendLianPracticeDoesNotCompleteThisWeekend() throws {
-    let (container, context, batch) = try practiceFixture()
+    let saturday = Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 7, hour: 12))!
+    let (container, context, batch) = try practiceFixture(now: saturday)
     _ = container
     let made = try PracticeService.makeDailySession(context: context, day: "2026-11-07")
     let session = try #require(made)
@@ -238,7 +239,8 @@ private func practiceFixture() throws -> (ModelContainer, ModelContext, ImportBa
 
 @MainActor
 @Test func twentyQuestionStockKeepsWorkingAfterRepeatedWrongAnswers() throws {
-    let (container, context, batch) = try practiceFixture()
+    let start = Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 12))!
+    let (container, context, batch) = try practiceFixture(now: start)
     _ = container
     let group = try #require(batch.groups.first)
     for index in 2...20 {
@@ -359,4 +361,100 @@ private func practiceFixture() throws -> (ModelContainer, ModelContext, ImportBa
     let attempt = try #require(try PracticeService.makeCorrectionAttempt(for: progress, context: context))
     #expect(attempt.question?.id == near.id)
     #expect(progress.stage == .pendingFollowup)
+}
+
+@MainActor
+@Test func weekendPostCompletionImportsWaitUntilMondayOnSaturdayAndSunday() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+    let saturdayMorning = calendar.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 9))!
+    let saturdayEvening = calendar.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 20))!
+    let sundayMorning = calendar.date(from: DateComponents(year: 2026, month: 12, day: 27, hour: 9))!
+
+    let (container, context, _) = try practiceFixture(now: saturdayMorning)
+    _ = container
+    let session = try #require(try PracticeService.makeDailySession(context: context, day: "2026-12-26"))
+    session.attempts.first?.draftResult = .correct
+    try PracticeService.commitMarking(session: session, context: context, now: saturdayMorning)
+    try PracticeService.complete(session, context: context)
+    session.createdAt = saturdayMorning
+    session.completedAt = saturdayMorning
+    try context.save()
+
+    let satJSON = """
+    {"schema_version":1,"batch_title":"周六新题","groups":[{"group_id":"g2","title":"减法","original":{"question_id":"o2","prompt_markdown":"2-1=?","answer_markdown":"1","explanation_markdown":"相减"},"variants":[{"question_id":"n2","variant_kind":"near","prompt_markdown":"3-1=?","answer_markdown":"2","explanation_markdown":"相减"}]}]}
+    """
+    let satBatch = try ImportService.commit(
+        ImportService.preview(text: satJSON, context: context),
+        context: context, now: saturdayEvening, calendar: calendar, freeDayUsed: false
+    )
+    #expect(satBatch.groups.first?.reviewState?.nextReviewDay == "2026-12-28")
+    #expect(try PracticeService.dueGroups(context: context, day: "2026-12-26").isEmpty)
+    #expect(try PracticeService.dueGroups(context: context, day: "2026-12-27").isEmpty)
+    #expect(try PracticeService.overviewStatus(context: context, day: "2026-12-26").isComplete)
+    #expect(try PracticeService.overviewStatus(context: context, day: "2026-12-27").isComplete)
+
+    let sunJSON = """
+    {"schema_version":1,"batch_title":"周日新题","groups":[{"group_id":"g3","title":"乘法","original":{"question_id":"o3","prompt_markdown":"2*2=?","answer_markdown":"4","explanation_markdown":"相乘"},"variants":[{"question_id":"n3","variant_kind":"near","prompt_markdown":"3*3=?","answer_markdown":"9","explanation_markdown":"相乘"}]}]}
+    """
+    let sunBatch = try ImportService.commit(
+        ImportService.preview(text: sunJSON, context: context),
+        context: context, now: sundayMorning, calendar: calendar, freeDayUsed: false
+    )
+    #expect(sunBatch.groups.first?.reviewState?.nextReviewDay == "2026-12-28")
+    #expect(try PracticeService.dueGroups(context: context, day: "2026-12-27").isEmpty)
+    #expect(try PracticeService.overviewStatus(context: context, day: "2026-12-27").isComplete)
+
+    #expect(try PracticeService.dueGroups(context: context, day: "2026-12-28").count == 2)
+
+    let restored = try ModelContainer(for: AppSchema.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+    try BackupService.restore(BackupService.validate(BackupService.exportData(context: context)), context: restored.mainContext)
+    #expect(try PracticeService.overviewStatus(context: restored.mainContext, day: "2026-12-27").isComplete)
+    #expect(try PracticeService.dueGroups(context: restored.mainContext, day: "2026-12-28").count == 2)
+}
+
+@MainActor
+@Test func weekdayPostCompletionAndFreeDayImportsDeferToNextDayWhileFreshImportStaysToday() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+    let wedMorning = calendar.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 9))!
+    let wedEvening = calendar.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 19))!
+    let friday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 25, hour: 10))!
+
+    let (container, context, firstBatch) = try practiceFixture(now: wedMorning)
+    _ = container
+    #expect(firstBatch.groups.first?.reviewState?.nextReviewDay == "2026-12-23")
+    #expect(try PracticeService.dueGroups(context: context, day: "2026-12-23").count == 1)
+
+    let session = try #require(try PracticeService.makeDailySession(context: context, day: "2026-12-23"))
+    session.attempts.first?.draftResult = .correct
+    try PracticeService.commitMarking(session: session, context: context, now: wedMorning)
+    try PracticeService.complete(session, context: context)
+    session.createdAt = wedMorning
+    session.completedAt = wedMorning
+    try context.save()
+
+    let extraA = try ImportService.preview(text: """
+    {"schema_version":1,"batch_title":"新题A","groups":[{"group_id":"ga","title":"A","original":{"question_id":"oa","prompt_markdown":"1+2=?","answer_markdown":"3","explanation_markdown":"加"},"variants":[{"question_id":"na","variant_kind":"near","prompt_markdown":"2+3=?","answer_markdown":"5","explanation_markdown":"加"}]}]}
+    """, context: context)
+    let extraB = try ImportService.preview(text: """
+    {"schema_version":1,"batch_title":"新题B","groups":[{"group_id":"gb","title":"B","original":{"question_id":"ob","prompt_markdown":"3+4=?","answer_markdown":"7","explanation_markdown":"加"},"variants":[{"question_id":"nb","variant_kind":"near","prompt_markdown":"4+5=?","answer_markdown":"9","explanation_markdown":"加"}]}]}
+    """, context: context)
+    let results = ImportService.commitFiles([
+        FileImportPreview(fileName: "a.txt", preview: extraA, status: .ready),
+        FileImportPreview(fileName: "b.txt", preview: extraB, status: .ready)
+    ], context: context, now: wedEvening, calendar: calendar, freeDayUsed: false)
+    #expect(results.allSatisfy { $0.status == .imported })
+    #expect(try PracticeService.dueGroups(context: context, day: "2026-12-23").isEmpty)
+    #expect(try PracticeService.dueGroups(context: context, day: "2026-12-24").count == 2)
+
+    let freeContainer = try ModelContainer(for: AppSchema.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+    let freeContext = ModelContext(freeContainer)
+    let friPreview = try ImportService.preview(text: """
+    {"schema_version":1,"batch_title":"周五免做新题","groups":[{"group_id":"gf","title":"F","original":{"question_id":"of","prompt_markdown":"5+5=?","answer_markdown":"10","explanation_markdown":"加"},"variants":[{"question_id":"nf","variant_kind":"near","prompt_markdown":"6+6=?","answer_markdown":"12","explanation_markdown":"加"}]}]}
+    """, context: freeContext)
+    let friBatch = try ImportService.commit(friPreview, context: freeContext, now: friday, calendar: calendar, freeDayUsed: true)
+    #expect(friBatch.groups.first?.reviewState?.nextReviewDay == "2026-12-26")
+    #expect(try PracticeService.dueGroups(context: freeContext, day: "2026-12-25").isEmpty)
+    #expect(try PracticeService.dueGroups(context: freeContext, day: "2026-12-26").count == 1)
 }

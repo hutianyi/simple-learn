@@ -31,12 +31,12 @@ import Testing
 
 
 @MainActor
-private func fourFixesPracticeFixture() throws -> ModelContainer {
+private func fourFixesPracticeFixture(now: Date = .now) throws -> ModelContainer {
     let container = try ModelContainer(for: AppSchema.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
     let text = """
     {"schema_version":1,"batch_title":"边界验证","groups":[{"group_id":"g1","title":"加法","original":{"question_id":"o1","prompt_markdown":"1+1=?","answer_markdown":"2","explanation_markdown":"相加"},"variants":[{"question_id":"n1","variant_kind":"near","prompt_markdown":"2+2=?","answer_markdown":"4","explanation_markdown":"相加"},{"question_id":"n2","variant_kind":"near","prompt_markdown":"3+3=?","answer_markdown":"6","explanation_markdown":"相加"}]}]}
     """
-    try ImportService.commit(ImportService.preview(text: text, context: container.mainContext), context: container.mainContext)
+    try ImportService.commit(ImportService.preview(text: text, context: container.mainContext), context: container.mainContext, now: now, freeDayUsed: false)
     return container
 }
 
@@ -111,7 +111,8 @@ func leavingPracticeResumesSavedCheckpoint(checkpoint: String) throws {
 }
 
 @MainActor @Test func resumedPracticeSchedulesFromActualMarkingDay() throws {
-    let container = try fourFixesPracticeFixture()
+    let start = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 9, day: 1, hour: 12)))
+    let container = try fourFixesPracticeFixture(now: start)
     let context = container.mainContext
     let session = try #require(try PracticeService.makeDailySession(context: context, day: "2026-09-01"))
     let resumed = try #require(try PracticeService.makeDailySession(context: context, day: "2026-10-02"))
@@ -129,7 +130,8 @@ func leavingPracticeResumesSavedCheckpoint(checkpoint: String) throws {
 }
 
 @MainActor @Test func resumedCorrectionSchedulesFromActualCorrectionDay() throws {
-    let container = try fourFixesPracticeFixture()
+    let start = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 9, day: 1, hour: 12)))
+    let container = try fourFixesPracticeFixture(now: start)
     let context = container.mainContext
     let session = try #require(try PracticeService.makeDailySession(context: context, day: "2026-09-01"))
     let october2 = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 10, day: 2, hour: 12)))

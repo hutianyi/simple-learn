@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import StudyShell
 
 struct ImportPreview {
     let payload: SimpleLianPayload
@@ -56,12 +57,14 @@ enum ImportService {
     }
 
     @MainActor
-    static func commitFiles(_ files: [FileImportPreview], context: ModelContext) -> [FileImportPreview] {
+    static func commitFiles(_ files: [FileImportPreview], context: ModelContext,
+                            now: Date = .now, calendar: Calendar = .current,
+                            freeDayUsed: Bool? = nil) -> [FileImportPreview] {
         files.map { file in
             guard file.status == .ready, let preview = file.preview else { return file }
             var result = file
             do {
-                try commit(preview, context: context)
+                try commit(preview, context: context, now: now, calendar: calendar, freeDayUsed: freeDayUsed)
                 result.status = .imported
                 result.message = "已添加到题库。"
             } catch ImportFailure.duplicate {
@@ -83,35 +86,45 @@ enum ImportService {
     }
 
     @discardableResult
-    static func commit(_ preview: ImportPreview, context: ModelContext) throws -> ImportBatch {
+    static func commit(_ preview: ImportPreview, context: ModelContext,
+                       now: Date = .now, calendar: Calendar = .current,
+                       freeDayUsed: Bool? = nil) throws -> ImportBatch {
         guard preview.report.canImport else { throw ImportFailure.validation }
 
         let batch = ImportBatch(
             title: preview.payload.batchTitle,
             sourceNote: preview.payload.sourceNote,
+            importedAt: now,
             schemaVersion: preview.payload.schemaVersion,
             payloadHash: preview.payloadHash
         )
         try context.transaction {
             // Check again at commit time so stale previews and retries cannot add duplicates.
             guard try !contains(hash: preview.payloadHash, context: context) else { throw ImportFailure.duplicate }
+            let deferImport = try PracticeService.shouldDeferNewImports(
+                context: context, now: now, calendar: calendar, freeDayUsed: freeDayUsed
+            )
+            let firstReviewDay = DayKey.make(
+                from: deferImport ? WeekendStreak.nextStudyDayStart(after: now, calendar: calendar) : now,
+                calendar: calendar
+            )
             context.insert(batch)
             for sourceGroup in preview.payload.groups {
-                let group = ProblemGroup(externalID: sourceGroup.groupID, title: sourceGroup.title)
+                let group = ProblemGroup(externalID: sourceGroup.groupID, title: sourceGroup.title, createdAt: now)
                 batch.groups.append(group)
                 context.insert(group)
 
-                let state = ReviewState(nextReviewDay: DayKey.make(from: .now))
+                let state = ReviewState(nextReviewDay: firstReviewDay, updatedAt: now)
                 group.reviewState = state
                 context.insert(state)
 
-                let original = makeQuestion(sourceGroup.original, kind: .original)
+                let original = makeQuestion(sourceGroup.original, kind: .original, createdAt: now)
                 group.questions.append(original)
                 context.insert(original)
 
                 for variant in sourceGroup.variants {
                     let payload = QuestionPayload(questionID: variant.questionID, promptMarkdown: variant.promptMarkdown, answerMarkdown: variant.answerMarkdown, explanationMarkdown: variant.explanationMarkdown)
-                    let question = makeQuestion(payload, kind: variant.variantKind == .near ? .near : .transfer)
+                    let question = makeQuestion(payload, kind: variant.variantKind == .near ? .near : .transfer, createdAt: now)
                     group.questions.append(question)
                     context.insert(question)
                 }
@@ -127,13 +140,14 @@ enum ImportService {
         return try !context.fetch(descriptor).isEmpty
     }
 
-    private static func makeQuestion(_ source: QuestionPayload, kind: QuestionKind) -> Question {
+    private static func makeQuestion(_ source: QuestionPayload, kind: QuestionKind, createdAt: Date = .now) -> Question {
         Question(
             externalID: source.questionID,
             kind: kind,
             promptMarkdown: source.promptMarkdown,
             answerMarkdown: source.answerMarkdown,
-            explanationMarkdown: source.explanationMarkdown
+            explanationMarkdown: source.explanationMarkdown,
+            createdAt: createdAt
         )
     }
 }

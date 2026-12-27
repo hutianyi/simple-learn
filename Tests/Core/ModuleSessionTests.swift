@@ -25,6 +25,37 @@ final class ModuleSessionTests: XCTestCase {
         XCTAssertTrue(WeekendStreak.usesCombinedStudyWindow(on: date(1, 2), calendar: calendar, defaults: defaults))
     }
 
+    func testNextStudyDayStartSkipsSundayOnlyFromSaturdayAndHandlesDST() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12) -> Date {
+            calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour))!
+        }
+        // Mon 2026-12-21 through Thu 2026-12-24 -> +1 day
+        for day in 21...24 {
+            XCTAssertEqual(WeekendStreak.nextStudyDayStart(after: date(2026, 12, day), calendar: calendar),
+                           date(2026, 12, day + 1, 0))
+        }
+        // Fri 2026-12-25 -> Sat 2026-12-26
+        XCTAssertEqual(WeekendStreak.nextStudyDayStart(after: date(2026, 12, 25), calendar: calendar),
+                       date(2026, 12, 26, 0))
+        // Sat 2026-12-26 -> Mon 2026-12-28 (skips Sunday)
+        XCTAssertEqual(WeekendStreak.nextStudyDayStart(after: date(2026, 12, 26, 23), calendar: calendar),
+                       date(2026, 12, 28, 0))
+        // Sun 2026-12-27 -> Mon 2026-12-28
+        XCTAssertEqual(WeekendStreak.nextStudyDayStart(after: date(2026, 12, 27, 8), calendar: calendar),
+                       date(2026, 12, 28, 0))
+
+        // Month boundary + DST fallback in America/Los_Angeles (2026-10-31 Sat -> 2026-11-02 Mon)
+        var la = Calendar(identifier: .gregorian)
+        la.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let satLA = la.date(from: DateComponents(year: 2026, month: 10, day: 31, hour: 15))!
+        let sunLA = la.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 15))!
+        let monLA = la.date(from: DateComponents(year: 2026, month: 11, day: 2, hour: 0))!
+        XCTAssertEqual(WeekendStreak.nextStudyDayStart(after: satLA, calendar: la), monLA)
+        XCTAssertEqual(WeekendStreak.nextStudyDayStart(after: sunLA, calendar: la), monLA)
+    }
+
     func testWeekendRestCreditIsLimitedToTheCurrentWeekendAcrossMonthAndDST() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!

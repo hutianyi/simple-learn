@@ -64,6 +64,13 @@ public enum WeekendStreak {
         return DateInterval(start: start, end: end)
     }
 
+    public static func nextStudyDayStart(after date: Date, calendar: Calendar = .current) -> Date {
+        let start = calendar.startOfDay(for: date)
+        let days = calendar.component(.weekday, from: start) == 7 ? 2 : 1
+        return calendar.date(byAdding: .day, value: days, to: start)
+            ?? start.addingTimeInterval(TimeInterval(days * 86_400))
+    }
+
     public static func isWeekendComplete(completedKeys: Set<String>, now: Date = Date(),
                                          calendar: Calendar = .current) -> Bool {
         guard [1, 7].contains(calendar.component(.weekday, from: now)) else { return false }

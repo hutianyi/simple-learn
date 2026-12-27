@@ -1,5 +1,6 @@
 import CoreData
 import Foundation
+import StudyShell
 
 final class VocabularyRepository {
     enum RepositoryError: LocalizedError {
@@ -29,7 +30,8 @@ final class VocabularyRepository {
 
     func importAdditions(
         _ entries: [ParsedVocabularyEntry],
-        now: Date = Date()
+        now: Date = Date(),
+        freeDayUsed: Bool? = nil
     ) async throws -> ImportCommitResult {
         guard entries.allSatisfy({ !$0.normalizedEnglish.isEmpty && !$0.chinese.isEmpty }) else {
             throw RepositoryError.invalidEntry
@@ -51,14 +53,25 @@ final class VocabularyRepository {
 
                 var firstReviewDate = startOfToday
                 if entries.contains(where: { !alreadyPresent.contains($0.normalizedEnglish) }) {
-                    // Check completion before adding cards so a finished day's work stays finished.
-                    try StudyCompletionRepository.refresh(in: context, now: now, calendar: calendar)
-                    let completionRequest = StudyCompletionDayEntity.fetchRequest()
-                    completionRequest.predicate = NSPredicate(format: "dayKey == %@",
-                        DictationEligibility.dayKey(for: now, calendar: calendar))
-                    if let completion = try context.fetch(completionRequest).first,
-                       try JSONDecoder().decode(StudyCompletionDay.self, from: completion.snapshotData).isComplete {
-                        firstReviewDate = DictationEligibility.nextDay(after: now, calendar: calendar)
+                    let deferred: Bool
+                    if try (freeDayUsed ?? FreeDayStore.isUsedToday(now: now))
+                        || StudyCompletionRepository.isWeekendComplete(in: context, now: now, calendar: calendar) {
+                        deferred = true
+                    } else {
+                        // Check completion before adding cards so a finished day's work stays finished.
+                        try StudyCompletionRepository.refresh(in: context, now: now, calendar: calendar)
+                        let completionRequest = StudyCompletionDayEntity.fetchRequest()
+                        completionRequest.predicate = NSPredicate(format: "dayKey == %@",
+                            DictationEligibility.dayKey(for: now, calendar: calendar))
+                        if let completion = try context.fetch(completionRequest).first,
+                           try JSONDecoder().decode(StudyCompletionDay.self, from: completion.snapshotData).isComplete {
+                            deferred = true
+                        } else {
+                            deferred = false
+                        }
+                    }
+                    if deferred {
+                        firstReviewDate = WeekendStreak.nextStudyDayStart(after: now, calendar: calendar)
                     }
                 }
 

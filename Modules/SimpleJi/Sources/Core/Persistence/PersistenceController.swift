@@ -67,6 +67,7 @@ final class PersistenceController: ObservableObject {
             do {
                 try context.performAndWait {
                     _ = try FSRSMigrationService.migrateAll(in: context)
+                    try StudyCompletionRepository.repairSaturdayDeferredImports(in: context)
                 }
                 Task { @MainActor in self.isReady = true }
             } catch {

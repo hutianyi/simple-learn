@@ -157,4 +157,79 @@ final class StudyCompletionRepository {
         entity.dayKey = key
         entity.snapshotData = try JSONEncoder().encode(day)
     }
+
+    static func repairSaturdayDeferredImports(in context: NSManagedObjectContext,
+                                              calendar: Calendar = .current) throws {
+        let request = ReviewStateEntity.fetchRequest()
+        request.predicate = NSPredicate(format: "totalReviews == 0 AND lastReviewDate == nil")
+        let unreviewed = try context.fetch(request)
+        let triggers = unreviewed.filter { state in
+            calendar.component(.weekday, from: state.createdAt) == 7
+                && WeekendStreak.usesCombinedStudyWindow(on: state.createdAt, calendar: calendar)
+                && state.nextReviewDate == DictationEligibility.nextDay(after: state.createdAt, calendar: calendar)
+        }
+        guard !triggers.isEmpty else { return }
+
+        let groupedTriggers = Dictionary(grouping: triggers) {
+            DictationEligibility.dayKey(for: $0.createdAt, calendar: calendar)
+        }
+        for (saturdayKey, dayTriggers) in groupedTriggers {
+            guard let earliestCutoff = dayTriggers.map(\.createdAt).min() else { continue }
+            let saturdayStart = calendar.startOfDay(for: earliestCutoff)
+            let sundayStart = DictationEligibility.nextDay(after: saturdayStart, calendar: calendar)
+            let sundayKey = DictationEligibility.dayKey(for: sundayStart, calendar: calendar)
+            let mondayStart = WeekendStreak.nextStudyDayStart(after: saturdayStart, calendar: calendar)
+
+            var movedCardIDs = Set<UUID>()
+            for card in unreviewed where card.createdAt >= earliestCutoff
+                && card.createdAt < mondayStart
+                && card.nextReviewDate < mondayStart {
+                card.nextReviewDate = mondayStart
+                card.fsrsCardData = try SRSScheduler.encodeCard(SRSScheduler.emptyCard(due: mondayStart))
+                card.fsrsMigrationVersion = SRSScheduler.migrationVersion
+                movedCardIDs.insert(card.id)
+            }
+            guard !movedCardIDs.isEmpty else { continue }
+
+            let completionRequest = StudyCompletionDayEntity.fetchRequest()
+            completionRequest.predicate = NSPredicate(format: "dayKey IN %@", [saturdayKey, sundayKey])
+            let entities = try context.fetch(completionRequest)
+
+            if let sundayEntity = entities.first(where: { $0.dayKey == sundayKey }) {
+                var day = try JSONDecoder().decode(StudyCompletionDay.self, from: sundayEntity.snapshotData)
+                let original = day
+                day.requiredCardIDs.subtract(movedCardIDs)
+                if day != original {
+                    sundayEntity.snapshotData = try JSONEncoder().encode(day)
+                }
+            }
+
+            if let saturdayEntity = entities.first(where: { $0.dayKey == saturdayKey }) {
+                var day = try JSONDecoder().decode(StudyCompletionDay.self, from: saturdayEntity.snapshotData)
+                let original = day
+                day.requiredCardIDs.subtract(movedCardIDs)
+                if day.isComplete && day.completedAt == nil {
+                    let reviewRequest = ReviewEventEntity.fetchRequest()
+                    reviewRequest.predicate = NSPredicate(
+                        format: "reviewedAt >= %@ AND reviewedAt < %@ AND practiceMode == %@ AND isSameSessionRetry == NO",
+                        saturdayStart as NSDate, sundayStart as NSDate, PracticeMode.scheduled.rawValue
+                    )
+                    let latestReview = try context.fetch(reviewRequest).map(\.reviewedAt).max()
+
+                    let dictationRequest = DictationEventEntity.fetchRequest()
+                    dictationRequest.predicate = NSPredicate(
+                        format: "submittedAt >= %@ AND submittedAt < %@ AND (result == %@ OR result == %@)",
+                        saturdayStart as NSDate, sundayStart as NSDate, "correct", "incorrect"
+                    )
+                    let latestDictation = try context.fetch(dictationRequest).map(\.submittedAt).max()
+
+                    day.completedAt = [latestReview, latestDictation].compactMap { $0 }.max() ?? earliestCutoff
+                }
+                if day != original {
+                    saturdayEntity.snapshotData = try JSONEncoder().encode(day)
+                }
+            }
+        }
+        if context.hasChanges { try context.save() }
+    }
 }

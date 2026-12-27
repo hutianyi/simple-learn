@@ -561,6 +561,7 @@ enum BackupService {
                 }
 
                 _ = try FSRSMigrationService.migrateAll(in: context)
+                try StudyCompletionRepository.repairSaturdayDeferredImports(in: context)
 
                 try context.save()
             } catch {
