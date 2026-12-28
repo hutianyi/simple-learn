@@ -3,6 +3,7 @@ import Charts
 import StudyShell
 
 struct SessionResultView: View {
+    @Environment(\.dailyFlow) private var flow
     let session: SessionRecord
     let saved: Bool
     let done: () -> Void
@@ -26,9 +27,11 @@ struct SessionResultView: View {
                 Text("本次练习成绩").font(.title2.bold())
                 MetricsGrid(statistics: statistics)
                 if session.practiceMode == .mixed { OperationBreakdown(session: session) }
-                Button(saved ? "太棒了，继续加油！" : "重试保存") { done() }
-                    .buttonStyle(.borderedProminent).controlSize(.large).padding(.top)
-                    .accessibilityIdentifier("dismissSuanCelebration")
+                if !saved || flow == nil || !activity.overviewStatus.isComplete {
+                    Button(saved ? "太棒了，继续加油！" : "重试保存") { done() }
+                        .buttonStyle(.borderedProminent).controlSize(.large).padding(.top)
+                        .accessibilityIdentifier("dismissSuanCelebration")
+                }
             }.padding(24).frame(maxWidth: 900).frame(maxWidth: .infinity) }
             .toolbar {
                 if saved {

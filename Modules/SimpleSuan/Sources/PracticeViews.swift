@@ -3,6 +3,8 @@ import StudyShell
 
 struct PracticeFlowView: View {
     @ObservedObject var viewModel: PracticeViewModel
+    var advance: (() -> Void)? = nil
+    @Environment(\.dailyFlow) private var flow
     @EnvironmentObject private var store: AppDataStore
     @Environment(\.dismiss) private var dismiss
     @State private var confirmEnd = false
@@ -14,6 +16,14 @@ struct PracticeFlowView: View {
         Group {
             if let session = viewModel.completedSession {
                 SessionResultView(session: session, saved: saved) { if saved { dismiss() } else { save(session) } }
+                    .safeAreaInset(edge: .bottom) {
+                        if saved, let flow, let advance,
+                           PracticeActivity(sessions: store.sessions).overviewStatus.isComplete {
+                            DailyContinuationButton(flow: flow, action: advance)
+                                .buttonStyle(StudyPrimaryButtonStyle()).frame(maxWidth: 480).padding()
+                                .accessibilityIdentifier("dismissSuanCelebration")
+                        }
+                    }
                     .onAppear { if !saved { save(session) } }
             } else {
                 PracticeView(viewModel: viewModel, confirmEnd: $confirmEnd)

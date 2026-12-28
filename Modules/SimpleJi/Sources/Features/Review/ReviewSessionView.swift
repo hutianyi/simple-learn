@@ -355,6 +355,9 @@ private struct SessionSummaryView: View {
     @ObservedObject var settings: SettingsStore
     let onDictation: () -> Void
     @Environment(\.managedObjectContext) private var context
+    @Environment(\.dailyFlow) private var flow
+    @State private var confirmingDictation = false
+    @State private var offeredDictation = false
     @State private var hasPendingDictation: Bool?
     @State private var nextStepError: String?
     let onAgain: () -> Void
@@ -397,7 +400,9 @@ private struct SessionSummaryView: View {
                     Button("返回首页", action: onHome)
                         .buttonStyle(LargeSecondaryButtonStyle())
                 } else if let hasPendingDictation {
-                    Button(hasPendingDictation ? "继续今天的默写" : "完成，返回", action: hasPendingDictation ? onDictation : onHome)
+                    Button(hasPendingDictation ? "继续今天的默写" : "完成，返回") {
+                        if hasPendingDictation { confirmingDictation = true } else { onHome() }
+                    }
                         .buttonStyle(LargePrimaryButtonStyle())
                         .accessibilityIdentifier("review.nextStep")
                     if hasPendingDictation {
@@ -420,6 +425,12 @@ private struct SessionSummaryView: View {
         }
         .padding(30)
         .task { await loadNextStep() }
+        .alert("单词复习完成，要继续默写吗？", isPresented: $confirmingDictation) {
+            Button("稍后继续", role: .cancel) {}
+            Button("开始默写", action: onDictation)
+        } message: {
+            Text("复习进度已经保存，可以休息一下。")
+        }
     }
 
     @MainActor private func loadNextStep() async {
@@ -438,6 +449,10 @@ private struct SessionSummaryView: View {
             }
             guard !Task.isCancelled else { return }
             hasPendingDictation = pending
+            if pending, flow?.quickStart == true, !offeredDictation {
+                offeredDictation = true
+                confirmingDictation = true
+            }
         } catch {
             guard !Task.isCancelled else { return }
             nextStepError = "无法读取下一项学习：\(error.localizedDescription)"

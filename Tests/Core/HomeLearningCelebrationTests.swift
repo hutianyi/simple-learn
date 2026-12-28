@@ -2,6 +2,41 @@ import XCTest
 @testable import StudyShell
 
 final class HomeLearningCelebrationTests: XCTestCase {
+    func testDailyOrderSkipsFinishedAndReturnsToSkippedModule() {
+        let order = ["ji", "suan", "lian"]
+        for mask in 0..<8 {
+            var records: [String: ModuleLearningOverview] = [:]
+            for (i, key) in order.enumerated() {
+                var value = status(mask & (1 << i) == 0, 0)
+                value.time = StudyTime(remaining: 60)
+                records[key] = value
+            }
+            let expected = order.enumerated().filter { mask & (1 << $0.offset) != 0 }.map(\.element)
+            XCTAssertEqual(ModuleLearningOverview.next(in: order, overview: records), expected.first)
+            for current in order {
+                XCTAssertEqual(ModuleLearningOverview.next(in: order, overview: records, excluding: current),
+                               expected.first { $0 != current })
+            }
+        }
+    }
+
+    func testEmptyAndUnavailableAreSkippedWithoutGrantingAttendance() {
+        let unavailable = ModuleLearningOverview(text: "缺题", isComplete: false)
+        let empty = ModuleLearningOverview(text: "暂无到期任务", isComplete: false)
+        XCTAssertNil(ModuleLearningOverview.next(in: [1, 2, 3], overview: [1: unavailable, 2: empty]))
+        XCTAssertFalse(empty.isRewardEligibleToday)
+    }
+
+    func testPaceAndProgressUseTimeAndIgnoreLongInterruptions() {
+        XCTAssertEqual(StudyTime.pace([1, 2, 3, -1, 3600, .nan], limit: 60, fallback: 9), 2)
+        XCTAssertEqual(StudyTime.pace([1, 2], limit: 60, fallback: 9), 9)
+        let total = StudyTime(total: [.init(spent: 60), .init(remaining: 100), .init(remaining: 80)])
+        XCTAssertEqual(total.fraction, 0.25)
+        XCTAssertEqual(total.minutes, 3)
+        XCTAssertEqual(StudyTime(remaining: 1).minutes, 1)
+        XCTAssertEqual(StudyTime().fraction, 0)
+    }
+
     private func status(_ complete: Bool, _ streak: Int, previous: Int? = nil) -> ModuleLearningOverview {
         ModuleLearningOverview(text: "", isComplete: complete,
             reward: StreakRewardProgress(streak: streak, previousStreak: previous))

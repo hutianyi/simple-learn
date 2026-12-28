@@ -17,7 +17,8 @@ final class StudyCompletionRepository {
     }
 
     static func overviewStatus(in context: NSManagedObjectContext, now: Date, baseline: BaselineCampaignSnapshot?,
-                               masteredTerms: Set<String>, dictationLimit: Int = 20, calendar: Calendar = .current) throws -> (text: String, isComplete: Bool) {
+                               masteredTerms: Set<String>, dictationLimit: Int = 20, calendar: Calendar = .current,
+                               workload: ((Int, [DictationItem]) -> Void)? = nil) throws -> (text: String, isComplete: Bool) {
         if FreeDayStore.isUsedToday(now: now) { return ("免做卡 · 今日已完成，未完成内容留待之后学习", true) }
         if try isWeekendComplete(in: context, now: now, calendar: calendar) {
             return ("今日已完成", true)
@@ -32,11 +33,58 @@ final class StudyCompletionRepository {
         let complete = try completion.map { try JSONDecoder().decode(StudyCompletionDay.self, from: $0.snapshotData).isComplete } ?? false
         let day = try DictationRepository.previewDay(in: context, limit: dictationLimit,
             campaign: baseline, masteredTerms: masteredTerms, now: now, calendar: calendar)
-        let pendingCount = Set(day.items.filter {
+        let pending = day.items.filter {
             !StudyStreak.dictationFinished(phase: DictationPhase.complete.rawValue, items: [$0])
-        }.map(\.wordID)).count
+        }
+        workload?(cards, pending)
+        let pendingCount = Set(pending.map(\.wordID)).count
         if cards == 0 && pendingCount == 0 { return (complete ? "今日已完成" : "暂无到期任务", complete) }
         return ([cards > 0 ? "待复习 \(cards) 张" : nil, pendingCount > 0 ? "待默写 \(pendingCount) 个单词" : nil].compactMap { $0 }.joined(separator: " · "), false)
+    }
+
+    static func studyTime(in context: NSManagedObjectContext, now: Date, cards: Int,
+                          pending: [DictationItem]) throws -> StudyTime {
+        let calendar = Calendar.current
+        let cutoff = now.addingTimeInterval(-28 * 86400) as NSDate
+        let request = ReviewEventEntity.fetchRequest()
+        request.predicate = NSPredicate(format: "reviewedAt >= %@ AND practiceMode == %@", cutoff, PracticeMode.scheduled.rawValue)
+        request.sortDescriptors = [NSSortDescriptor(key: "reviewedAt", ascending: true)]
+        var last: [UUID: Date] = [:]
+        var samples: [Double] = []
+        var spent = 0.0
+        for event in try context.fetch(request) {
+            let start = last.updateValue(event.reviewedAt, forKey: event.sessionID) ?? event.session.startedAt
+            let delta = event.reviewedAt.timeIntervalSince(start)
+            samples.append(delta)
+            if calendar.isDate(event.reviewedAt, inSameDayAs: now), delta > 0, delta <= 60 { spent += delta }
+        }
+        let cardPace = StudyTime.pace(samples, limit: 60, fallback: 5)
+        let dict = DictationEventEntity.fetchRequest()
+        dict.predicate = NSPredicate(format: "submittedAt >= %@", cutoff)
+        let events = try context.fetch(dict)
+        let first = events.filter { ["formal", "baselineFormal", "repairFormal"].contains($0.kind) }
+        let pace = StudyTime.pace(first.map { 30 - $0.remainingSeconds }, limit: 30, fallback: 18)
+        let wrong = first.filter { $0.result == "incorrect" }.count
+        let rate = first.isEmpty ? 0.15 : Double(wrong) / Double(first.count)
+        let copies = events.filter { $0.kind.hasPrefix("remediationCopy") }
+        // Copy events have no countdown. Only consecutive strokes of the same word give a usable interval.
+        let ordered = copies.sorted { $0.submittedAt < $1.submittedAt }
+        let intervals = zip(ordered, ordered.dropFirst()).compactMap { a, b in
+            a.wordID == b.wordID ? b.submittedAt.timeIntervalSince(a.submittedAt) : nil
+        }
+        let copyPace = StudyTime.pace(intervals, limit: 45, fallback: 10)
+        for event in first + copies + events.filter({ $0.kind == "retest" }) {
+            guard calendar.isDate(event.submittedAt, inSameDayAs: now) else { continue }
+            let duration = event.kind.hasPrefix("remediationCopy") ? copyPace : 30 - event.remainingSeconds
+            spent += duration > 0 && duration <= 30 ? duration : (event.kind.hasPrefix("remediationCopy") ? copyPace : pace)
+        }
+        let remaining = pending.reduce(Double(cards) * cardPace) { total, item in
+            if item.formalResult == false {
+                return total + Double(max(0, 3 - item.remediationCopyCount)) * copyPace + pace
+            }
+            return total + pace + rate * (3 * copyPace + pace)
+        }
+        return StudyTime(spent: spent, remaining: remaining)
     }
 
     static func isWeekendComplete(in context: NSManagedObjectContext, now: Date,

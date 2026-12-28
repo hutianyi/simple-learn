@@ -6,6 +6,7 @@ struct RootView: View {
     private enum Page: Hashable { case today, library }
     @Environment(\.modelContext) private var context
     @EnvironmentObject private var moduleSession: ModuleSession
+    @Environment(\.dailyFlow) private var flow
     @State private var presentedSession: PracticeSession?
     @State private var repairError: String?
     @State private var selectedPage: Page = .today
@@ -51,6 +52,16 @@ struct RootView: View {
             do {
                 try PracticeService.discardEmptySessions(context: context)
                 presentedSession = try PracticeService.activeSession(context: context)
+                if presentedSession == nil, flow?.quickStart == true,
+                   try !PracticeService.overviewStatus(context: context).isComplete {
+                    presentedSession = try PracticeService.makeDailySession(context: context)
+                    if presentedSession == nil {
+                        let groups = try context.fetch(FetchDescriptor<ProblemGroup>())
+                        if let group = groups.first(where: { !$0.isArchived && $0.reviewState?.status == .pendingCorrection }) {
+                            presentedSession = try PracticeService.makeCorrectionSession(for: group, context: context)
+                        }
+                    }
+                }
             }
             catch { repairError = error.localizedDescription }
         }

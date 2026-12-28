@@ -63,6 +63,9 @@ struct LearningHomeView: View {
     @State private var freeDayBusy = false
     @State private var freeDayMessage: String?
     @State private var overviewDayKey = ""
+    @State private var quickStart = false
+    @State private var continueAfter: LearningModule?
+    @State private var confirmedNext: LearningModule?
     @State private var selected: LearningModule?
     @StateObject private var session = ModuleSession()
     @State private var backupReady = false
@@ -81,6 +84,7 @@ struct LearningHomeView: View {
     @State private var dragStartLocation: CGPoint = .zero
     @State private var overview: [LearningModule: ModuleLearningOverview] = [:]
     @State private var overviewReadCount = 0
+    @ScaledMetric(relativeTo: .headline) private var moduleColumnWidth: CGFloat = 168
     @State private var homeWidth: CGFloat = 0
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -136,9 +140,13 @@ struct LearningHomeView: View {
                     .padding(.horizontal, 24).padding(.vertical, 12)
                     .background(.bar)
                     Divider()
-                    moduleView(selected).environment(\.studyTheme, selected.theme).tint(selected.color).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    moduleView(selected)
+                        .environment(\.dailyFlow, dailyFlow(for: selected))
+                        .environment(\.studyTheme, selected.theme).tint(selected.color).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .id(selected)
+            } else if continueAfter != nil {
+                ProgressView("正在准备下一项…")
             } else {
                 NavigationStack {
                     ScrollView {
@@ -146,7 +154,7 @@ struct LearningHomeView: View {
                             HStack(alignment: .center, spacing: 24) {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Text("简单学").font(StudyAppearance.title)
-                                    Text("选一个，开始今天的学习。")
+                                    Text(Date.now.formatted(.dateTime.month().day().weekday(.wide).locale(Locale(identifier: "zh_CN"))))
                                         .font(.title3).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 0)
@@ -165,7 +173,7 @@ struct LearningHomeView: View {
                             learningOverview
                             VStack(alignment: .leading, spacing: 12) {
                                 Text("全部功能").font(StudyAppearance.sectionTitle)
-                                LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 16)], spacing: 16) {
+                                LazyVGrid(columns: moduleColumns, spacing: 12) {
                                     let modules = orderedModules
                                     ForEach(modules) { module in
                                         let position = (modules.firstIndex(of: module) ?? 0) + 1
@@ -269,42 +277,134 @@ struct LearningHomeView: View {
 
     private var softOpacity: Double { colorScheme == .dark ? 0.16 : 0.08 }
 
+    private var moduleColumns: [GridItem] {
+        // Six entries fill three, two or one columns without leaving an incomplete row.
+        let count = homeWidth >= 3 * moduleColumnWidth + 24 ? 3 : (homeWidth >= 2 * moduleColumnWidth + 12 ? 2 : 1)
+        return Array(repeating: GridItem(.flexible(), spacing: 12), count: count)
+    }
+
     private func moduleCard(_ module: LearningModule) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
-                Image(systemName: module.symbol)
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(module.color)
-                    .frame(width: 40, height: 40)
-                    .background(module.color.opacity(softOpacity), in: RoundedRectangle(cornerRadius: 12))
-                    .accessibilityHidden(true)
-                Text(module.title).font(StudyAppearance.moduleTitle).foregroundStyle(.primary)
-            }
-            Text(module.detail).font(.subheadline).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 12) {
+            Image(systemName: module.symbol)
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundStyle(module.color)
+                .frame(width: 44, height: 44)
+                .background(module.color.opacity(softOpacity), in: RoundedRectangle(cornerRadius: 14))
+                .accessibilityHidden(true)
+            Text(module.title).font(StudyAppearance.moduleTitle).foregroundStyle(.primary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-        .frame(minHeight: 124, alignment: .leading)
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 80)
         .background(StudyAppearance.surface, in: RoundedRectangle(cornerRadius: StudyAppearance.moduleCornerRadius))
         .overlay(RoundedRectangle(cornerRadius: StudyAppearance.moduleCornerRadius)
             .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.35 : 0)))
         .contentShape(RoundedRectangle(cornerRadius: StudyAppearance.moduleCornerRadius))
     }
 
+    private let dailyOrder: [LearningModule] = [.ji, .suan, .lian]
+
+    private func suggested(excluding current: LearningModule? = nil) -> LearningModule? {
+        ModuleLearningOverview.next(in: dailyOrder, overview: overview, excluding: current)
+    }
+
+    private var totalTime: StudyTime { StudyTime(total: overview.values.map(\.time)) }
+
+    private func dailyFlow(for module: LearningModule) -> DailyFlow? {
+        guard dailyOrder.contains(module) else { return nil }
+        let next = suggested(excluding: module)
+        let title = next.map { "下一项 · \($0.title)  →" } ?? "返回今日学习"
+        return DailyFlow(quickStart: quickStart, title: title, nextTitle: next?.title) {
+            guard selected == module else { return }
+            do {
+                try session.prepareToLeave?()
+                AudioPlaybackCoordinator.shared.selectOwner(nil)
+                if overviewDayKey == FreeDayLedger.dayKey(Date()), let next {
+                    continueAfter = module
+                    confirmedNext = next
+                }
+                self.selected = nil
+                overview = [:]
+            } catch { leaveError = error.localizedDescription }
+        }
+    }
+
+    private var dailyPanel: some View {
+        let time = totalTime
+        let next = suggested()
+        let pending = overview.values.contains { !$0.isComplete && !$0.canStart && $0.badge != "暂无任务" }
+        let compact = homeWidth < 650 || dynamicTypeSize.isAccessibilitySize
+        let layout = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
+                             : AnyLayout(HStackLayout(spacing: 28))
+        let mint = Color(red: 0.59, green: 0.96, blue: 0.81)
+        return VStack(alignment: .leading, spacing: 20) {
+            layout {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("今天的学习", systemImage: "sun.max.fill")
+                        .font(.headline).foregroundStyle(Color(red: 1, green: 0.84, blue: 0.5))
+                    if next != nil {
+                        Text("还需约 \(time.minutes) 分钟")
+                            .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                            .monospacedDigit()
+                        TimelineView(.periodic(from: .now, by: 30)) { tick in
+                            let end = tick.date.addingTimeInterval(time.remaining)
+                            Text("现在开始，预计 \(end.formatted(.dateTime.hour().minute())) 完成")
+                        }
+                        .foregroundStyle(.white.opacity(0.85))
+                    } else {
+                        Text(pending ? "还有项目需要查看" : (time.spent > 0 ? "今日学习已结束" : "今天没有待做任务"))
+                            .font(StudyAppearance.moduleTitle)
+                        if time.spent > 0 { Text("学习用时 \(time.elapsedLabel)") }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let next, let status = overview[next] {
+                    Button {
+                        openModule(next, accessibility: true, quick: true)
+                    } label: {
+                        HStack(spacing: 14) {
+                            Text("\(status.time.spent > 0 ? "继续" : "开始")\(next.title)")
+                            Image(systemName: "arrow.right")
+                        }
+                        .font(.title2.bold()).padding(.horizontal, 24).frame(minHeight: 64)
+                        .background(mint, in: RoundedRectangle(cornerRadius: 18))
+                        .foregroundStyle(Color(red: 0.10, green: 0.12, blue: 0.22))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(overviewReadCount > 0 || freeDayBusy)
+                    .accessibilityIdentifier("home.daily.start")
+                }
+            }
+            if next != nil {
+                HStack(spacing: 14) {
+                    ProgressView(value: time.fraction).tint(mint)
+                        .environment(\.colorScheme, .dark)
+                    Text(min(0.99, time.fraction), format: .percent.precision(.fractionLength(0)))
+                        .font(.headline.monospacedDigit())
+                }
+                if pending { Text("预计时间不含需单独查看的项目").font(.footnote) }
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(compact ? 20 : 28)
+        .background(LinearGradient(colors: [Color(red: 0.14, green: 0.11, blue: 0.25),
+            Color(red: 0.29, green: 0.24, blue: 0.5)], startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+    }
+
     private var learningOverview: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("今天的学习").font(StudyAppearance.sectionTitle)
             if overview.isEmpty || overviewDayKey != FreeDayLedger.dayKey(Date()) {
                 ProgressView("正在读取今天的学习…")
                     .frame(maxWidth: .infinity, minHeight: 112)
                     .accessibilityIdentifier("home.overview.loading")
             } else {
                 let celebration = HomeLearningCelebration(ji: overview[.ji], suan: overview[.suan], lian: overview[.lian])
+                dailyPanel
                 if celebration.isVisible { learningCelebration(celebration) }
-                if !celebration.allComplete {
+                if !celebration.allComplete || totalTime.spent > 0 {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12),
                         count: homeWidth >= 600 && !dynamicTypeSize.isAccessibilitySize ? 3 : 1), spacing: 12) {
-                        ForEach([LearningModule.ji, .suan, .lian]) { module in
+                        ForEach(dailyOrder) { module in
                             overviewCard(module)
                         }
                     }
@@ -415,7 +515,9 @@ struct LearningHomeView: View {
     private func overviewCard(_ module: LearningModule) -> some View {
         let status = overview[module]
         let complete = status?.isComplete == true
-        let badge = status?.badge ?? "读取中"
+        let time = status?.time ?? StudyTime()
+        let badge = time.minutes > 0 ? "约 \(time.minutes) 分钟" : (status?.badge ?? "读取中")
+        let recommended = suggested() == module
         return Button { suppressCardTap = false; openModule(module) } label: {
             VStack(alignment: .leading, spacing: 8) {
                 ViewThatFits(in: .horizontal) {
@@ -429,20 +531,21 @@ struct LearningHomeView: View {
                         Text(badge).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                Text(status?.text ?? "正在读取…")
+                Text(complete && time.spent > 0 ? "用时\(time.elapsedLabel)" : status?.text ?? "正在读取…")
                     .font(.subheadline).foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-            .frame(minHeight: 112, alignment: .topLeading)
+            .frame(minHeight: 94, alignment: .topLeading)
             .background {
                 RoundedRectangle(cornerRadius: 18).fill(StudyAppearance.surface)
                 RoundedRectangle(cornerRadius: 18)
                     .fill((complete ? Color.gray : module.color).opacity(softOpacity))
             }
             .overlay(RoundedRectangle(cornerRadius: 18)
-                .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.35 : 0)))
+                .strokeBorder(recommended ? module.color.opacity(0.7) : Color.primary.opacity(contrast == .increased ? 0.35 : 0),
+                              lineWidth: recommended ? 2 : 1))
             .contentShape(RoundedRectangle(cornerRadius: 18))
         }
         .buttonStyle(.plain)
@@ -476,8 +579,7 @@ struct LearningHomeView: View {
         catch { if !Task.isCancelled { updated[.ji] = .init(text: "读取失败，点此查看", isComplete: false) } }
         guard !Task.isCancelled else { return }
         do {
-            let status = try SimpleLianBackupTransfer.learningOverviewStatus(now: now)
-            updated[.lian] = .init(text: status.text, isComplete: status.isComplete)
+            updated[.lian] = try SimpleLianBackupTransfer.homeLearningOverview(now: now)
         } catch { updated[.lian] = .init(text: "读取失败，点此查看", isComplete: false) }
         do {
             let status = try SimpleSuanBackupTransfer.homeLearningOverview(now: now)
@@ -490,11 +592,20 @@ struct LearningHomeView: View {
         }
         overviewDayKey = dayKey
         overview = updated
+        if let previous = continueAfter {
+            continueAfter = nil
+            let confirmed = confirmedNext
+            confirmedNext = nil
+            if selected == nil, !Task.isCancelled, let next = suggested(excluding: previous), next == confirmed {
+                openModule(next, accessibility: true, quick: true)
+            }
+        }
     }
 
-    private func openModule(_ module: LearningModule, accessibility: Bool = false) {
+    private func openModule(_ module: LearningModule, accessibility: Bool = false, quick: Bool = false) {
         guard !freeDayBusy, !isReordering, draggedModule == nil, accessibility || !suppressCardTap else { return }
         AudioPlaybackCoordinator.shared.selectOwner(module.rawValue)
+        quickStart = quick
         selected = module
     }
 

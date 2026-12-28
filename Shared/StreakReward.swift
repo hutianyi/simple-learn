@@ -44,10 +44,44 @@ public struct StreakRewardProgress: Equatable {
     }
 }
 
+public struct StudyTime {
+    public let spent: Double
+    public let remaining: Double
+
+    public init(spent: Double = 0, remaining: Double = 0) {
+        self.spent = max(0, spent)
+        self.remaining = max(0, remaining)
+    }
+
+    public static func pace(_ samples: [Double], limit: Double, fallback: Double) -> Double {
+        let values = samples.filter { $0.isFinite && $0 > 0 && $0 <= limit }.sorted()
+        guard values.count >= 3 else { return fallback }
+        let trim = values.count / 10
+        return values.dropFirst(trim).dropLast(trim).reduce(0, +) / Double(values.count - 2 * trim)
+    }
+
+    public init(total times: [StudyTime]) {
+        self.init(spent: times.reduce(0) { $0 + $1.spent },
+                  remaining: times.reduce(0) { $0 + $1.remaining })
+    }
+
+    public var fraction: Double { spent / max(1, spent + remaining) }
+    public var minutes: Int { Int(ceil(remaining / 60)) }
+    public var elapsedLabel: String {
+        spent < 60 ? "不到 1 分钟" : "约 \(Int((spent / 60).rounded())) 分钟"
+    }
+}
+
 // A single homepage refresh carries task status and reward progress together.
 public struct ModuleLearningOverview {
     public let text: String
     public let isComplete: Bool
+    public var time = StudyTime()
+    public var canStart: Bool { !isComplete && time.remaining > 0 }
+    public static func next<Key: Hashable>(in order: [Key], overview: [Key: Self], excluding current: Key? = nil) -> Key? {
+        order.first { $0 != current && overview[$0]?.canStart == true }
+    }
+
     public let reward: StreakRewardProgress?
     public let isRewardEligibleToday: Bool
 

@@ -6,6 +6,18 @@ import StudyShell
 
 @MainActor
 final class StudyStreakTests: XCTestCase {
+    func testHomeEstimatesCardsAndOutstandingCorrectionsSeparately() throws {
+        let controller = PersistenceController(inMemory: true)
+        let context = controller.container.viewContext
+        var wrong = DictationItem(wordID: UUID(), english: "example", chinese: "例子")
+        wrong.formalResult = false
+        wrong.remediationCopyCount = 2
+        let estimate = try StudyCompletionRepository.studyTime(in: context, now: Date(), cards: 2, pending: [wrong])
+        XCTAssertEqual(estimate.spent, 0)
+        XCTAssertEqual(estimate.remaining, 2 * 5 + 10 + 18)
+        XCTAssertFalse(context.hasChanges)
+    }
+
     private let calendar = DictationEligibility.calendar(timeZone: TimeZone(identifier: "Asia/Shanghai")!)
 
     private func date(_ day: Int, hour: Int = 12) -> Date {

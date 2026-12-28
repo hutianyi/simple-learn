@@ -95,12 +95,22 @@ final class ModuleNavigationTests: XCTestCase {
             XCTAssertFalse(app.buttons["module.bei"].exists)
             if orientation == .portrait { XCTAssertLessThan(viewport.width, viewport.height) }
             else { XCTAssertGreaterThan(viewport.width, viewport.height) }
+            var frames: [CGRect] = []
             for module in ["ji", "suan", "du", "ting", "lian", "mo"] {
                 let card = app.buttons["module.\(module)"]
                 XCTAssertTrue(card.exists)
                 XCTAssertTrue(card.isHittable)
                 XCTAssertGreaterThanOrEqual(card.frame.minY, viewport.minY)
                 XCTAssertLessThanOrEqual(card.frame.maxY, viewport.maxY, "Every card should fit without scrolling")
+                frames.append(card.frame)
+            }
+            frames.sort { $0.minY == $1.minY ? $0.minX < $1.minX : $0.minY < $1.minY }
+            XCTAssertGreaterThan(frames[3].minY, frames[0].maxY)
+            for column in 0..<3 {
+                XCTAssertEqual(frames[column].minY, frames[0].minY, accuracy: 1)
+                XCTAssertEqual(frames[column + 3].minY, frames[3].minY, accuracy: 1)
+                XCTAssertEqual(frames[column].minX, frames[column + 3].minX, accuracy: 1)
+                XCTAssertEqual(frames[column].width, frames[0].width, accuracy: 1)
             }
             let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             screenshot.name = orientation == .portrait ? "首页竖屏" : "首页横屏"

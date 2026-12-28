@@ -8,6 +8,8 @@ struct RootView: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var persistence: PersistenceController
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dailyFlow) private var flow
+    @State private var didStart = false
     @State private var celebrationReady = true
     @State private var homeDate = Date()
     @State private var baselineErrorMessage: String?
@@ -114,10 +116,25 @@ struct RootView: View {
                         dailyDictationLimit: WeekendStreak.usesCombinedStudyWindow(on: homeDate)
                             ? settings.dictationLimit.rawValue : nil))
                 repairOffer = try await StudyRepairRepository(container: persistence.container).prepare()
+                if repairOffer == nil { try startDailyStudy() }
             } catch {
                 baselineErrorMessage = error.localizedDescription
             }
         }
+    }
+
+    private func startDailyStudy() throws {
+        guard flow?.quickStart == true, !didStart, router.path.isEmpty, router.selectedPage == .study,
+              !Task.isCancelled else { return }
+        didStart = true
+        var route: AppRoute?
+        _ = try StudyCompletionRepository.overviewStatus(in: persistence.container.viewContext, now: Date(),
+            baseline: settings.baselineCampaign, masteredTerms: settings.masteredDictationTerms,
+            dictationLimit: settings.dictationLimit.rawValue) { cards, pending in
+            if cards > 0 { route = .review }
+            else if !pending.isEmpty { route = .dictation }
+        }
+        if let route { router.push(route) }
     }
 
     private func decideRepair(_ offer: StudyRepairOffer, accepted: Bool) {
@@ -125,6 +142,7 @@ struct RootView: View {
             do {
                 try await StudyRepairRepository(container: persistence.container).decide(offer, accepted: accepted)
                 if accepted { repairFlow = offer }
+                else { try startDailyStudy() }
             } catch { baselineErrorMessage = error.localizedDescription }
         }
     }
@@ -193,6 +211,8 @@ private struct StudyCelebrationObserver: View {
     let ready: Bool
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("simpleJi.lastCelebratedCompletionDay") private var lastCelebratedKey = ""
+    @Environment(\.dailyFlow) private var flow
+    @State private var advancing = false
     @State private var showingCelebration = false
     @State private var presentedDayKey = ""
     @State private var recordError: String?
@@ -220,9 +240,28 @@ private struct StudyCelebrationObserver: View {
                     showingCelebration = true
                 } catch { recordError = error.localizedDescription }
             }
-            .fullScreenCover(isPresented: $showingCelebration) {
+            .fullScreenCover(isPresented: $showingCelebration, onDismiss: {
+                if advancing {
+                    advancing = false
+                    flow?.advance()
+                }
+            }) {
                 NavigationStack {
                     StatisticsView(settings: settings, celebration: true)
+                        .safeAreaInset(edge: .bottom) {
+                            if let flow {
+                                VStack(spacing: 12) {
+                                    DailyContinuationButton(flow: flow) { advancing = true; showingCelebration = false }
+                                        .buttonStyle(StudyPrimaryButtonStyle())
+                                        .accessibilityIdentifier("dismissDailyCelebration")
+                                    if flow.nextTitle != nil {
+                                        Button("稍后继续") { showingCelebration = false }
+                                            .buttonStyle(.bordered)
+                                    }
+                                }
+                                .frame(maxWidth: 480).padding()
+                            }
+                        }
                 }
                 .onAppear { lastCelebratedKey = presentedDayKey }
             }

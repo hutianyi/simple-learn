@@ -40,6 +40,9 @@ struct StartPracticeView: View {
     @Environment(\.studyTheme) private var theme
     @EnvironmentObject private var store: AppDataStore
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dailyFlow) private var flow
+    @State private var advancing = false
+    @State private var attemptedStart = false
     @State private var mode: PracticeMode = .mixed
     @State private var mixedOperations = Set(OperationType.allCases)
     @State private var questionCount = PracticeActivity.dailyGoal
@@ -102,7 +105,15 @@ struct StartPracticeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(StudyAppearance.background)
         .navigationBarTitleDisplayMode(.inline)
-        .fullScreenCover(item: $practice, onDismiss: checkRepair) { PracticeFlowView(viewModel: $0).interactiveDismissDisabled() }
+        .fullScreenCover(item: $practice, onDismiss: {
+            if advancing {
+                advancing = false
+                flow?.advance()
+            } else { checkRepair() }
+        }) { model in
+            PracticeFlowView(viewModel: model, advance: { advancing = true; practice = nil })
+                .interactiveDismissDisabled()
+        }
         .onAppear(perform: checkRepair)
         .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { now = $0 }
         .onChange(of: scenePhase) { _, phase in if phase == .active { checkRepair() } }
@@ -124,6 +135,16 @@ struct StartPracticeView: View {
         guard practice == nil, key != checkedDayKey else { return }
         checkedDayKey = key
         repairOffer = store.repairOffer()
+        if repairOffer == nil { startDailyStudy() }
+    }
+
+    private func startDailyStudy() {
+        guard !attemptedStart, flow?.quickStart == true, store.loadError == nil else { return }
+        attemptedStart = true
+        let activity = PracticeActivity(sessions: store.sessions, now: Date())
+        guard !activity.overviewStatus.isComplete, !FreeDayStore.isUsedToday() else { return }
+        practice = PracticeViewModel(mode: .mixed, questionCount: PracticeActivity.dailyGoal - activity.todayCount,
+                                     selectedOperations: Set(OperationType.allCases))
     }
 
     private func decideRepair(_ offer: OneDayStreakRepair.Offer, accepted: Bool) {
@@ -132,7 +153,7 @@ struct StartPracticeView: View {
             if accepted {
                 practice = PracticeViewModel(mode: mode, questionCount: questionCount * 2,
                     selectedOperations: mixedOperations, repairDayKey: offer.yesterdayKey)
-            }
+            } else { startDailyStudy() }
         } catch { repairError = error.localizedDescription }
     }
 

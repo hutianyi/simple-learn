@@ -7,6 +7,7 @@ struct PracticeFlowView: View {
     @Environment(\.modelContext) private var context
     @Bindable var session: PracticeSession
     let close: () -> Void
+    @Environment(\.dailyFlow) private var flow
     @State private var errorMessage: String?
     @State private var retry: (() -> Void)?
 
@@ -67,7 +68,7 @@ struct PracticeFlowView: View {
         save {
             do { try PracticeService.complete(session, context: context) }
             catch { context.rollback(); throw error }
-            close()
+            if let flow { flow.advance() } else { close() }
         }
     }
 }
@@ -344,6 +345,7 @@ private struct ChatGPTHelpButton: View {
 }
 
 private struct SummaryView: View {
+    @Environment(\.dailyFlow) private var flow
     @Environment(\.studyTheme) private var theme
     let session: PracticeSession
     let finish: () -> Void
@@ -361,7 +363,11 @@ private struct SummaryView: View {
             if session.groupProgress.contains(where: { $0.stage == .materialShortage }) {
                 Label("有题型缺少可用近似题，请补充题库。", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             }
-            Button("完成", action: finish).buttonStyle(.borderedProminent).foregroundStyle(theme.buttonForeground).controlSize(.large)
+            Group {
+                if let flow { DailyContinuationButton(flow: flow, action: finish) }
+                else { Button("完成", action: finish) }
+            }
+            .buttonStyle(.borderedProminent).foregroundStyle(theme.buttonForeground).controlSize(.large)
         }
         .frame(maxWidth: 640).padding(40).navigationTitle("完成")
     }

@@ -67,14 +67,21 @@ public enum SimpleJiBackupTransfer {
         let dictationLimit = settings.dictationLimit.rawValue
         let context = persistence.newBackgroundContext()
         return try await context.perform {
+            var cards = 0
+            var pending: [DictationItem] = []
             let status = try StudyCompletionRepository.overviewStatus(in: context, now: now, baseline: baseline,
-                masteredTerms: mastered, dictationLimit: dictationLimit)
+                masteredTerms: mastered, dictationLimit: dictationLimit) {
+                cards = $0
+                pending = $1
+            }
             let records = try context.fetch(StudyCompletionDayEntity.fetchRequest()).map {
                 try JSONDecoder().decode(StudyCompletionDay.self, from: $0.snapshotData)
             }
             let historical = try StudyRepairRepository.historicalKeys(in: context, records: records, now: now, calendar: .current)
             let reward = StudyStreak.rewardProgress(completedDays: records, historicalKeys: historical, now: now)
-            return ModuleLearningOverview(text: status.text, isComplete: status.isComplete, reward: reward)
+            var overview = ModuleLearningOverview(text: status.text, isComplete: status.isComplete, reward: reward)
+            overview.time = try StudyCompletionRepository.studyTime(in: context, now: now, cards: cards, pending: pending)
+            return overview
         }
     }
     public static func checkFreeDayEligibility(now: Date = Date()) async throws {

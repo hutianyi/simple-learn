@@ -49,6 +49,55 @@ public extension EnvironmentValues {
     }
 }
 
+public struct DailyFlow {
+    public let quickStart: Bool
+    public let title: String
+    public let nextTitle: String?
+    public let advance: @MainActor () -> Void
+
+    public init(quickStart: Bool, title: String, nextTitle: String? = nil, advance: @escaping @MainActor () -> Void) {
+        self.quickStart = quickStart
+        self.title = title
+        self.nextTitle = nextTitle
+        self.advance = advance
+    }
+}
+
+public extension EnvironmentValues {
+    @Entry var dailyFlow: DailyFlow? = nil
+}
+
+/// Ask before entering the next daily task, while keeping the completion page available.
+public struct DailyContinuationButton: View {
+    let flow: DailyFlow
+    let action: () -> Void
+    @State private var confirming = false
+    @State private var offered = false
+
+    public init(flow: DailyFlow, action: @escaping () -> Void) {
+        self.flow = flow
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(flow.title) {
+            if flow.nextTitle != nil { confirming = true } else { action() }
+        }
+        .onAppear {
+            if flow.quickStart, flow.nextTitle != nil, !offered {
+                offered = true
+                confirming = true
+            }
+        }
+        .alert("要继续下一项学习吗？", isPresented: $confirming) {
+            Button("稍后继续", role: .cancel) {}
+            Button("开始\(flow.nextTitle ?? "下一项")", action: action)
+        } message: {
+            Text("这一项已经完成，可以休息一下。下一项是\(flow.nextTitle ?? "")。")
+        }
+    }
+}
+
 public enum StudyAppearance {
     public static let pagePadding: CGFloat = 24
     public static let contentWidth: CGFloat = 760

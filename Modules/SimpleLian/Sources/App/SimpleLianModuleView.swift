@@ -46,6 +46,45 @@ public enum SimpleLianBackupTransfer {
         let container = try open()
         return try BackupService.exportData(context: container.mainContext)
     }
+    public static func homeLearningOverview(now: Date) throws -> ModuleLearningOverview {
+        let container = try open()
+        return try withExtendedLifetime(container) {
+            let context = container.mainContext
+            let day = DayKey.make(from: now)
+            let status = try PracticeService.overviewStatus(context: context, day: day)
+            var overview = ModuleLearningOverview(text: status.text, isComplete: status.isComplete)
+            let cutoff = now.addingTimeInterval(-28 * 86400)
+            let sessions = try context.fetch(FetchDescriptor<PracticeSession>())
+            var spent = 0.0
+            var samples: [Double] = []
+            for session in sessions {
+                guard let end = session.completedAt, end >= cutoff, end <= now else { continue }
+                // Answers are marked together, so individual commit times overlap.
+                let starts = session.attempts.compactMap(\.presentedAt).sorted()
+                for (start, finish) in zip(starts, starts.dropFirst() + [end]) {
+                    let seconds = finish.timeIntervalSince(start)
+                    guard seconds > 0, seconds <= 600 else { continue }
+                    samples.append(seconds)
+                    if DayKey.make(from: start) == day { spent += seconds }
+                }
+            }
+            var count = 0
+            if !overview.isComplete {
+                if let active = try PracticeService.activeSession(context: context),
+                   !active.attempts.isEmpty || !active.groupProgress.isEmpty {
+                    count = max(1, active.attempts.filter { $0.result == nil }.count)
+                } else {
+                    let groups = try context.fetch(FetchDescriptor<ProblemGroup>())
+                    count = PracticeService.dailyGroups(in: groups, day: day).count
+                    count += groups.filter { !$0.isArchived && $0.reviewState?.status == .pendingCorrection }.count
+                }
+            }
+            let pace = StudyTime.pace(samples, limit: 600, fallback: 120)
+            overview.time = StudyTime(spent: spent, remaining: Double(count) * pace)
+            return overview
+        }
+    }
+
     public static func learningOverview(now: Date = Date()) throws -> String {
         try learningOverviewStatus(now: now).text
     }

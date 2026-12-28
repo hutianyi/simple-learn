@@ -8,6 +8,7 @@ struct StatisticsView: View {
     @EnvironmentObject private var persistence: PersistenceController
     @ObservedObject var settings: SettingsStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dailyFlow) private var flow
     private let celebration: Bool
     @State private var completionError: String?
     @State private var selectedReview: Int?
@@ -67,10 +68,12 @@ struct StatisticsView: View {
                     }
                 }
                 if celebration {
-                    Button([1, 7].contains(calendar.component(.weekday, from: Date()))
-                        ? "太棒了，完成啦！" : "太棒了，明天继续！") { dismiss() }
-                        .buttonStyle(LargePrimaryButtonStyle())
-                        .accessibilityIdentifier("dismissDailyCelebration")
+                    if flow == nil {
+                        Button([1, 7].contains(calendar.component(.weekday, from: Date()))
+                            ? "太棒了，完成啦！" : "太棒了，明天继续！") { dismiss() }
+                            .buttonStyle(LargePrimaryButtonStyle())
+                            .accessibilityIdentifier("dismissDailyCelebration")
+                    }
                 } else {
                     LazyVGrid(
                         columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 3),
