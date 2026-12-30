@@ -100,10 +100,16 @@ public struct HomeLearningCelebration {
         public let progress: StreakRewardProgress
     }
     public let allComplete: Bool
+    public let totalTime: StudyTime
     public let entries: [Entry]
     public var rewardedEntries: [Entry] { entries.filter { $0.progress.isRewardDay } }
     public var hasReward: Bool { !rewardedEntries.isEmpty }
     public var isVisible: Bool { allComplete || hasReward }
+    public var showsDailyPanel: Bool { !allComplete }
+    public var elapsedTimeLabel: String? {
+        guard allComplete, totalTime.spent > 0 else { return nil }
+        return totalTime.elapsedLabel
+    }
     public var title: String {
         guard hasReward else { return "今天的学习全部完成！" }
         let again = rewardedEntries.contains { $0.progress.rewardMilestone > 7 }
@@ -115,6 +121,7 @@ public struct HomeLearningCelebration {
 
     public init(ji: ModuleLearningOverview?, suan: ModuleLearningOverview?, lian: ModuleLearningOverview?) {
         allComplete = ji?.isComplete == true && suan?.isComplete == true && lian?.isComplete == true
+        totalTime = StudyTime(total: [ji, suan, lian].compactMap { $0?.time })
         let complete = allComplete
         entries = [("简单记", ji), ("简单算", suan)].compactMap { name, status in
             // Yesterday's retained streak must never announce a new reward before today's completion.

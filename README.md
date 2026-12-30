@@ -19,6 +19,8 @@ The older recitation module (简单背) is hidden from the home screen. Its data
 
 Weekend review: beginning with the first full weekend after the upgrade (December 26, 2026 or later), vocabulary and wrong-answer review combine Saturday and Sunday tasks into one shared workload. Mental arithmetic remains 40 questions per weekend. Existing completion records are preserved.
 
+Version 3.1.3 removes the duplicate top completion card on the home screen once all daily tasks are finished, keeping only the celebration/reward card and adding a line for today's total elapsed study time when study time was recorded.
+
 Version 3.1.2 adds a daily study flow with a remaining-time estimate, expected completion time, and progress. It asks before starting the next task, including the transition from vocabulary review to dictation. Learners can pause on the completion page. The six module cards now use two rows of three on a full-size iPad.
 
 Version 3.0.11 ensures that words and wrong-answer batches added after daily completion, after weekend completion, or on a free day wait until the next study day (tomorrow on weekdays, Monday on weekends), and automatically repairs affected Saturday records on startup or backup restore.
@@ -27,7 +29,7 @@ Version 3.0.10 fixes a conflict that could interrupt the vocabulary module’s d
 
 ## Build and run on iPad
 
-The [v3.1.2 iPad release (build 78)](https://github.com/hutianyi/simple-learn/releases/tag/v3.1.2) provides source. Use a Mac with **Xcode 27+** and an **iPad running iPadOS 27+**. Handwriting needs a compatible Apple Pencil and a physical iPad.
+The [v3.1.3 iPad release (build 79)](https://github.com/hutianyi/simple-learn/releases/tag/v3.1.3) provides source. Use a Mac with **Xcode 27+** and an **iPad running iPadOS 27+**. Handwriting needs a compatible Apple Pencil and a physical iPad.
 
 1. Clone the repository or download the source. Open [SimpleXue.xcodeproj](SimpleXue.xcodeproj/) and choose the **SimpleXue** scheme. The checked-in project opens without XcodeGen.
 2. Under **Signing & Capabilities**, assign your development team to the app and any targets that require it. Use your own unique bundle identifiers for local installation and keep them consistent across upgrades.

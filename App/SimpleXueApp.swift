@@ -399,7 +399,7 @@ struct LearningHomeView: View {
                     .accessibilityIdentifier("home.overview.loading")
             } else {
                 let celebration = HomeLearningCelebration(ji: overview[.ji], suan: overview[.suan], lian: overview[.lian])
-                dailyPanel
+                if celebration.showsDailyPanel { dailyPanel }
                 if celebration.isVisible { learningCelebration(celebration) }
                 if !celebration.allComplete || totalTime.spent > 0 {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12),
@@ -445,6 +445,11 @@ struct LearningHomeView: View {
             }
             if celebration.rewardedEntries.count == 2 {
                 Text("两项各可兑换 3 元，合计 **6 元**零花钱！").font(.headline)
+            }
+            if let elapsed = celebration.elapsedTimeLabel {
+                Text("今天学习用时 **\(elapsed)**")
+                    .font(.headline)
+                    .monospacedDigit()
             }
         }
         .fixedSize(horizontal: false, vertical: true)

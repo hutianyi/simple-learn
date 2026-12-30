@@ -111,4 +111,65 @@ final class HomeLearningCelebrationTests: XCTestCase {
         let empty = HomeLearningCelebration(ji: nil, suan: nil, lian: nil)
         XCTAssertFalse(empty.isVisible)
     }
+
+    func testCompletionHidesDailyPanelAndCarriesElapsedTimeIntoCelebration() {
+        func timedStatus(_ complete: Bool, _ streak: Int, spent: Double) -> ModuleLearningOverview {
+            var value = status(complete, streak)
+            value.time = StudyTime(spent: spent)
+            return value
+        }
+
+        let completedWithTime = HomeLearningCelebration(
+            ji: timedStatus(true, 5, spent: 600),
+            suan: timedStatus(true, 10, spent: 480),
+            lian: timedStatus(true, 0, spent: 120)
+        )
+        XCTAssertFalse(completedWithTime.showsDailyPanel)
+        XCTAssertTrue(completedWithTime.isVisible)
+        XCTAssertEqual(completedWithTime.elapsedTimeLabel, "约 20 分钟")
+
+        let completedUnderMinute = HomeLearningCelebration(
+            ji: timedStatus(true, 3, spent: 30),
+            suan: timedStatus(true, 4, spent: 0),
+            lian: timedStatus(true, 0, spent: 0)
+        )
+        XCTAssertFalse(completedUnderMinute.showsDailyPanel)
+        XCTAssertEqual(completedUnderMinute.elapsedTimeLabel, "不到 1 分钟")
+
+        let completedWithReward = HomeLearningCelebration(
+            ji: timedStatus(true, 7, spent: 300),
+            suan: timedStatus(true, 5, spent: 240),
+            lian: timedStatus(true, 0, spent: 60)
+        )
+        XCTAssertFalse(completedWithReward.showsDailyPanel)
+        XCTAssertTrue(completedWithReward.isVisible)
+        XCTAssertTrue(completedWithReward.hasReward)
+        XCTAssertEqual(completedWithReward.elapsedTimeLabel, "约 10 分钟")
+
+        let completedWithoutTime = HomeLearningCelebration(
+            ji: timedStatus(true, 5, spent: 0),
+            suan: timedStatus(true, 10, spent: 0),
+            lian: timedStatus(true, 0, spent: 0)
+        )
+        XCTAssertFalse(completedWithoutTime.showsDailyPanel)
+        XCTAssertTrue(completedWithoutTime.isVisible)
+        XCTAssertNil(completedWithoutTime.elapsedTimeLabel)
+
+        let incompleteWithoutReward = HomeLearningCelebration(
+            ji: timedStatus(true, 5, spent: 300),
+            suan: timedStatus(false, 4, spent: 60),
+            lian: timedStatus(false, 0, spent: 0)
+        )
+        XCTAssertTrue(incompleteWithoutReward.showsDailyPanel)
+        XCTAssertNil(incompleteWithoutReward.elapsedTimeLabel)
+
+        let incompleteWithReward = HomeLearningCelebration(
+            ji: timedStatus(true, 7, spent: 300),
+            suan: timedStatus(false, 4, spent: 60),
+            lian: timedStatus(false, 0, spent: 0)
+        )
+        XCTAssertTrue(incompleteWithReward.showsDailyPanel)
+        XCTAssertTrue(incompleteWithReward.hasReward)
+        XCTAssertNil(incompleteWithReward.elapsedTimeLabel)
+    }
 }
