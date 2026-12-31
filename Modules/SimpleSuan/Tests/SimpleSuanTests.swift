@@ -123,6 +123,27 @@ final class SimpleSuanTests: XCTestCase {
         XCTAssertEqual(PracticeActivity(sessions: [], now: now, calendar: activityCalendar).todayCount, 0)
     }
 
+    func testWeekendGoalUsesBothDaysWithoutChangingAttendanceOrDailyTotals() {
+        let saturday = activityDate(2027, 1, 2)
+        let sunday = activityDate(2027, 1, 3)
+        let first = activitySession(count: 10, at: saturday)
+        for day in [saturday, sunday] {
+            let activity = PracticeActivity(sessions: [first], now: day, calendar: activityCalendar, freeDayKeys: [])
+            XCTAssertTrue(activity.isComplete(day))
+            XCTAssertFalse(activity.overviewStatus.isComplete)
+            XCTAssertEqual(activity.remainingCount, 30)
+            XCTAssertTrue(activity.overviewStatus.text.contains("还差 30 题"))
+        }
+        for n in [29, 30] {
+            let activity = PracticeActivity(sessions: [first, activitySession(count: n, at: sunday)],
+                now: sunday, calendar: activityCalendar, freeDayKeys: [])
+            XCTAssertEqual(activity.todayCount, n)
+            XCTAssertEqual(activity.isWeekendComplete, n == 30)
+            XCTAssertEqual(activity.overviewStatus.isComplete, n == 30)
+            XCTAssertEqual(activity.remainingCount, 30 - n)
+        }
+    }
+
     func testDailyGoalRequiresFortySavedAnswersAcrossBatches() {
         let now = activityDate(2026, 10, 2, hour: 20)
         for count in [0, 20, 39, 40, 60] {

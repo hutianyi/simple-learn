@@ -24,6 +24,7 @@ for part in ["Import", "SRS", "Models", "Dictation", "Backup", "Settings", "Pers
     for source in (ji / "Sources/Core" / part).glob("*.swift"):
         copy(source, "Sources/WordMemoryCards")
 copy(ji / "Sources/Features/Review/ReviewSessionViewModel.swift", "Sources/WordMemoryCards")
+copy(ji / "Sources/Features/AddWords/AddWordsViewModel.swift", "Sources/WordMemoryCards")
 view_model = work / "Sources/WordMemoryCards/ReviewSessionViewModel.swift"
 view_model.write_text(view_model.read_text().replace("import Foundation", "import Foundation\nimport Combine"))
 resources = work / "Sources/WordMemoryCards/Resources"

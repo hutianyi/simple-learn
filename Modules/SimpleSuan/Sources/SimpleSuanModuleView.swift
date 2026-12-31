@@ -36,7 +36,7 @@ public enum SimpleSuanBackupTransfer {
             .flatMap(\.questions)
         let pace = StudyTime.pace(questions.map(\.durationSeconds), limit: 90, fallback: 7) + 1 // One second of feedback per answer.
         let today = questions.filter { Calendar.current.isDate($0.answeredAt, inSameDayAs: now) }
-        let remaining = overview.isComplete ? 0 : max(0, PracticeActivity.dailyGoal - activity.todayCount)
+        let remaining = overview.isComplete ? 0 : activity.remainingCount
         overview.time = StudyTime(spent: today.reduce(0) { $0 + $1.durationSeconds + 1 }, remaining: Double(remaining) * pace)
         return overview
     }

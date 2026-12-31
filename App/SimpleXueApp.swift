@@ -144,6 +144,7 @@ struct LearningHomeView: View {
                         .environment(\.dailyFlow, dailyFlow(for: selected))
                         .environment(\.studyTheme, selected.theme).tint(selected.color).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                .background(StudyAppearance.background.ignoresSafeArea())
                 .id(selected)
             } else if continueAfter != nil {
                 ProgressView("正在准备下一项…")

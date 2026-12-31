@@ -38,6 +38,10 @@ final class AppRouter: ObservableObject {
         path.contains(.review) || path.contains(.dictation) || path.contains(.extraPractice)
     }
 
+    var showsPageNavigation: Bool {
+        path.isEmpty
+    }
+
     func push(_ route: AppRoute) {
         selectedPage = .study
         path.append(route)

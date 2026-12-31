@@ -10,8 +10,17 @@ struct AddWordsView: View {
         var id: String { rawValue }
     }
 
+    private enum Field {
+        case singleEnglish
+        case singleChinese
+        case batch
+    }
+
     @StateObject private var viewModel = AddWordsViewModel()
     @State private var mode: Mode = .batch
+    @FocusState private var focusedField: Field?
+    @State private var isShowingResultAlert = false
+    @State private var isShowingErrorAlert = false
     private let repository: VocabularyRepository
 
     init(container: NSPersistentContainer) {
@@ -38,18 +47,44 @@ struct AddWordsView: View {
             .padding(24)
             .frame(maxWidth: .infinity)
         }
+        .scrollDismissesKeyboard(.interactively)
+        .onChange(of: mode) { _, _ in focusedField = nil }
         .background(AppPalette.background.ignoresSafeArea())
         .navigationTitle("添加单词")
         .navigationBarTitleDisplayMode(.inline)
-        .alert("导入完成", isPresented: resultBinding) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(viewModel.resultMessage ?? "")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if focusedField != nil {
+                    Button("收起键盘") { focusedField = nil }
+                        .accessibilityIdentifier("addWords.dismissKeyboard")
+                }
+            }
         }
-        .alert("无法完成", isPresented: errorBinding) {
+        .alert("导入完成", isPresented: $isShowingResultAlert, presenting: viewModel.resultMessage) { _ in
             Button("好", role: .cancel) {}
-        } message: {
-            Text(viewModel.errorMessage ?? "")
+        } message: { message in
+            Text(message)
+        }
+        .alert("无法完成", isPresented: $isShowingErrorAlert, presenting: viewModel.errorMessage) { _ in
+            Button("好", role: .cancel) {}
+        } message: { message in
+            Text(message)
+        }
+        .onChange(of: viewModel.resultMessage) { _, message in
+            isShowingResultAlert = message != nil
+        }
+        .onChange(of: isShowingResultAlert) { _, isPresented in
+            if !isPresented, viewModel.resultMessage != nil {
+                viewModel.resultMessage = nil
+            }
+        }
+        .onChange(of: viewModel.errorMessage) { _, message in
+            isShowingErrorAlert = message != nil
+        }
+        .onChange(of: isShowingErrorAlert) { _, isPresented in
+            if !isPresented, viewModel.errorMessage != nil {
+                viewModel.errorMessage = nil
+            }
         }
     }
 
@@ -61,15 +96,18 @@ struct AddWordsView: View {
                 .autocorrectionDisabled()
                 .textFieldStyle(.roundedBorder)
                 .font(.title3)
+                .focused($focusedField, equals: .singleEnglish)
                 .accessibilityIdentifier("addWords.english")
 
             fieldLabel("中文")
             TextField("例如：n.苹果", text: $viewModel.singleChinese)
                 .textFieldStyle(.roundedBorder)
                 .font(.title3)
+                .focused($focusedField, equals: .singleChinese)
                 .accessibilityIdentifier("addWords.chinese")
 
             Button {
+                focusedField = nil
                 Task { await viewModel.addSingle(using: repository) }
             } label: {
                 if viewModel.isWorking {
@@ -93,27 +131,62 @@ struct AddWordsView: View {
 
     private var batchForm: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("粘贴 Markdown 或纯文本总词库")
-                .font(.headline)
+            HStack(spacing: 12) {
+                Text("粘贴 Markdown 或纯文本总词库")
+                    .font(.headline)
+                Spacer(minLength: 8)
+                PasteButton(payloadType: String.self) { values in
+                    let pasted = values.joined(separator: "\n")
+                    guard !pasted.isEmpty else { return }
+                    focusedField = nil
+                    viewModel.batchText = pasted
+                }
+                .buttonBorderShape(.capsule)
+                .disabled(viewModel.isWorking)
+                .accessibilityIdentifier("addWords.paste")
+
+                if !viewModel.batchText.isEmpty {
+                    Button("清空") {
+                        focusedField = nil
+                        viewModel.batchText = ""
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(viewModel.isWorking)
+                    .accessibilityIdentifier("addWords.clear")
+                }
+            }
 
             TextEditor(text: $viewModel.batchText)
                 .font(.body.monospaced())
-                .frame(minHeight: 260)
+                .focused($focusedField, equals: .batch)
+                .scrollContentBackground(.hidden)
+                .frame(height: 260)
                 .padding(10)
                 .background(AppPalette.surface)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(alignment: .topLeading) {
+                    if viewModel.batchText.isEmpty {
+                        Text("点击右上角“粘贴”，或在此粘贴词表……")
+                            .font(.body)
+                            .foregroundStyle(AppPalette.textSecondary)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 18)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .stroke(AppPalette.textSecondary.opacity(0.22))
                 )
-                .onChange(of: viewModel.batchText) { viewModel.inputChanged() }
+                .accessibilityIdentifier("addWords.batchText")
 
             Text("支持标题、项目符号、Tab、空格、短横线，以及 ice cream 冰淇淋这类词组。可录入 conversation n.对话，词性随释义显示，不参与英文默写。分析前不会写入数据库。")
                 .font(.footnote)
                 .foregroundStyle(AppPalette.textSecondary)
 
             Button {
-                Task { await viewModel.analyzeBatch(using: repository) }
+                focusedField = nil
+                Task { await viewModel.analyzeBatch(using: repository.analyze) }
             } label: {
                 if viewModel.isWorking {
                     ProgressView().tint(StudyTheme.ji.buttonForeground)
@@ -122,6 +195,7 @@ struct AddWordsView: View {
                 }
             }
             .buttonStyle(LargePrimaryButtonStyle())
+            .accessibilityIdentifier("addWords.analyze")
             .disabled(viewModel.isWorking || viewModel.batchText.isEmpty)
 
             if let analysis = viewModel.analysis {
@@ -177,6 +251,7 @@ struct AddWordsView: View {
             }
 
             Button {
+                focusedField = nil
                 Task { await viewModel.importAnalyzedAdditions(using: repository) }
             } label: {
                 Text("导入 \(analysis.additions.count) 个新单词")
@@ -220,19 +295,5 @@ struct AddWordsView: View {
 
     private func fieldLabel(_ value: String) -> some View {
         Text(value).font(.headline)
-    }
-
-    private var resultBinding: Binding<Bool> {
-        Binding(
-            get: { viewModel.resultMessage != nil },
-            set: { if !$0 { viewModel.resultMessage = nil } }
-        )
-    }
-
-    private var errorBinding: Binding<Bool> {
-        Binding(
-            get: { viewModel.errorMessage != nil },
-            set: { if !$0 { viewModel.errorMessage = nil } }
-        )
     }
 }

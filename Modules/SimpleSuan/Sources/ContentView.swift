@@ -66,7 +66,7 @@ struct StartPracticeView: View {
                 Label("周末已完成", systemImage: "checkmark.circle.fill")
                     .font(.title2.bold()).foregroundStyle(theme.accent)
             } else {
-                let prompt = activity.todayCount > 0 ? activity.overviewStatus.text : "选择题型和题目数量，开始心算练习。"
+                let prompt = activity.goalCount > 0 ? activity.overviewStatus.text : "选择题型和题目数量，开始心算练习。"
                 Text(FreeDayStore.isUsedToday(now: now) ? "免做卡 · 今天已打卡，也可以自愿练习。" : prompt)
                     .font(.title3).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -143,7 +143,7 @@ struct StartPracticeView: View {
         attemptedStart = true
         let activity = PracticeActivity(sessions: store.sessions, now: Date())
         guard !activity.overviewStatus.isComplete, !FreeDayStore.isUsedToday() else { return }
-        practice = PracticeViewModel(mode: .mixed, questionCount: PracticeActivity.dailyGoal - activity.todayCount,
+        practice = PracticeViewModel(mode: .mixed, questionCount: activity.remainingCount,
                                      selectedOperations: Set(OperationType.allCases))
     }
 

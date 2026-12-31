@@ -17,7 +17,7 @@ struct SessionResultView: View {
                     celebrationHeader(activity: activity)
                     PracticeHeatmapView(activity: activity)
                     StreakRewardCard(moduleName: "简单算", progress: activity.rewardProgress)
-                    if activity.isComplete(activity.today) {
+                    if activity.isWeekendComplete {
                         WeekendCompletionNotice(date: activity.today, calendar: activity.calendar)
                     }
                 } else {

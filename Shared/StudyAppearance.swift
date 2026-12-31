@@ -119,6 +119,7 @@ public extension View {
             bar()
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .background(StudyAppearance.background.ignoresSafeArea())
     }
 }
 

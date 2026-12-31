@@ -5,6 +5,21 @@ import StudyShell
 
 final class VocabularyRepositoryTests: XCTestCase {
     @MainActor
+    func testBatchEditsInvalidatePendingAndFinishedAnalysis() async {
+        let model = AddWordsViewModel()
+        model.batchText = "apple 苹果"
+        await model.analyzeBatch { parsed in
+            model.batchText = "pear 梨"
+            return ImportAnalyzer.analyze(parseResult: parsed, existingWords: [])
+        }
+        XCTAssertNil(model.analysis)
+        await model.analyzeBatch { ImportAnalyzer.analyze(parseResult: $0, existingWords: []) }
+        XCTAssertEqual(model.analysis?.additions.map(\.english), ["pear"])
+        model.batchText = ""
+        XCTAssertNil(model.analysis)
+    }
+
+    @MainActor
     func testImportsAfterDailyCompletionStayOutOfTodayAndBecomeDueTomorrow() async throws {
         let calendar = DictationEligibility.calendar(timeZone: TimeZone(identifier: "Asia/Shanghai")!)
         let morning = calendar.date(from: DateComponents(year: 2026, month: 10, day: 11, hour: 9))!

@@ -1,8 +1,11 @@
 import Foundation
+import Combine
 
 @MainActor
 final class AddWordsViewModel: ObservableObject {
-    @Published var batchText = ""
+    @Published var batchText = "" {
+        didSet { if batchText != oldValue { analysis = nil } }
+    }
     @Published var singleEnglish = ""
     @Published var singleChinese = ""
     @Published private(set) var analysis: ImportAnalysis?
@@ -10,9 +13,19 @@ final class AddWordsViewModel: ObservableObject {
     @Published var resultMessage: String?
     @Published var errorMessage: String?
 
-    func analyzeBatch(using repository: VocabularyRepository) async {
-        let parseResult = VocabularyParser.parse(batchText)
-        await analyze(parseResult, using: repository)
+    func analyzeBatch(using analyze: (VocabularyParseResult) async throws -> ImportAnalysis) async {
+        guard !isWorking else { return }
+        let source = batchText
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            let result = try await analyze(VocabularyParser.parse(source))
+            guard batchText == source else { return }
+            analysis = result
+        } catch {
+            guard batchText == source else { return }
+            errorMessage = error.localizedDescription
+        }
     }
 
     func addSingle(using repository: VocabularyRepository) async {
@@ -56,24 +69,6 @@ final class AddWordsViewModel: ObservableObject {
             let result = try await repository.importAdditions(analysis.additions)
             resultMessage = "成功新增 \(result.insertedWords) 个单词，并创建 \(result.createdReviewStates) 张双向复习卡。"
             self.analysis = nil
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    func inputChanged() {
-        analysis = nil
-    }
-
-    private func analyze(
-        _ parseResult: VocabularyParseResult,
-        using repository: VocabularyRepository
-    ) async {
-        isWorking = true
-        defer { isWorking = false }
-
-        do {
-            analysis = try await repository.analyze(parseResult)
         } catch {
             errorMessage = error.localizedDescription
         }

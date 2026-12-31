@@ -49,7 +49,7 @@ struct RootView: View {
                     .tag(AppPage.settings)
                 }
                 .studyBottomBar {
-                    if !router.isStudying {
+                    if router.showsPageNavigation {
                         HStack(spacing: 0) {
                             ForEach(AppPage.allCases, id: \.self) { page in
                                 StudyNavigationButton(page.title, symbol: page.symbol, isSelected: router.selectedPage == page) {
